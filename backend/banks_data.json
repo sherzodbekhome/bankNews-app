@@ -3,10 +3,10 @@
   "data": {
     "USD": [
       {
-        "name": "Infinbank",
+        "name": "O‘zbekiston Milliy banki",
         "buy": 12170,
-        "sell": 12220,
-        "spread": 50
+        "sell": 12250,
+        "spread": 80
       },
       {
         "name": "Anorbank",
@@ -15,46 +15,70 @@
         "spread": 65
       },
       {
+        "name": "BRB",
+        "buy": 12160,
+        "sell": 12255,
+        "spread": 95
+      },
+      {
         "name": "Asakabank",
         "buy": 12160,
         "sell": 12220,
         "spread": 60
       },
       {
-        "name": "Orient Finans Bank",
-        "buy": 12150,
-        "sell": 12230,
-        "spread": 80
+        "name": "Agrobank",
+        "buy": 12155,
+        "sell": 12245,
+        "spread": 90
       },
       {
-        "name": "O‘zbekiston Milliy banki",
+        "name": "Universal bank",
         "buy": 12150,
         "sell": 12240,
         "spread": 90
       },
       {
-        "name": "BRB",
+        "name": "Infinbank",
         "buy": 12150,
-        "sell": 12245,
-        "spread": 95
+        "sell": 12220,
+        "spread": 70
       },
       {
-        "name": "Universal bank",
+        "name": "Orient Finans Bank",
         "buy": 12150,
-        "sell": 12230,
-        "spread": 80
+        "sell": 12240,
+        "spread": 90
       },
       {
         "name": "Tenge Bank",
-        "buy": 12150,
-        "sell": 12230,
-        "spread": 80
+        "buy": 12140,
+        "sell": 12240,
+        "spread": 100
       },
       {
-        "name": "Agrobank",
-        "buy": 12145,
-        "sell": 12235,
+        "name": "Turon bank",
+        "buy": 12140,
+        "sell": 12240,
+        "spread": 100
+      },
+      {
+        "name": "O‘zsanoatqurilishbank",
+        "buy": 12140,
+        "sell": 12250,
+        "spread": 110
+      },
+      {
+        "name": "Kapitalbank",
+        "buy": 12140,
+        "sell": 12230,
         "spread": 90
+      },
+      {
+        "name": "Hamkorbank",
+        "buy": 12140,
+        "sell": 12250,
+        "spread": 110
       },
       {
         "name": "Garant bank",
@@ -63,88 +87,58 @@
         "spread": 100
       },
       {
+        "name": "Ziraat Bank",
+        "buy": 12130,
+        "sell": 12240,
+        "spread": 110
+      },
+      {
+        "name": "Octobank",
+        "buy": 12130,
+        "sell": 12240,
+        "spread": 110
+      },
+      {
+        "name": "Poytaxt bank",
+        "buy": 12130,
+        "sell": 12240,
+        "spread": 110
+      },
+      {
+        "name": "APEXBANK",
+        "buy": 12130,
+        "sell": 12215,
+        "spread": 85
+      },
+      {
+        "name": "Ipak Yuli Bank",
+        "buy": 12130,
+        "sell": 12230,
+        "spread": 100
+      },
+      {
+        "name": "Aloqabank",
+        "buy": 12130,
+        "sell": 12220,
+        "spread": 90
+      },
+      {
         "name": "Xalq Banki",
         "buy": 12130,
         "sell": 12230,
         "spread": 100
       },
       {
-        "name": "Hamkorbank",
-        "buy": 12130,
-        "sell": 12240,
-        "spread": 110
-      },
-      {
-        "name": "O‘zsanoatqurilishbank",
-        "buy": 12130,
-        "sell": 12240,
-        "spread": 110
-      },
-      {
-        "name": "Turon bank",
-        "buy": 12130,
-        "sell": 12220,
-        "spread": 90
-      },
-      {
-        "name": "APEXBANK",
-        "buy": 12130,
-        "sell": 12230,
+        "name": "MKBank",
+        "buy": 12125,
+        "sell": 12225,
         "spread": 100
       },
       {
         "name": "KDB Bank Uzbekiston",
         "buy": 12125,
-        "sell": 12245,
-        "spread": 120
-      },
-      {
-        "name": "Kapitalbank",
-        "buy": 12125,
-        "sell": 12215,
-        "spread": 90
-      },
-      {
-        "name": "Hayot Bank",
-        "buy": 12120,
-        "sell": 12220,
-        "spread": 100
-      },
-      {
-        "name": "Ipak Yuli Bank",
-        "buy": 12120,
-        "sell": 12230,
-        "spread": 110
-      },
-      {
-        "name": "Poytaxt bank",
-        "buy": 12120,
-        "sell": 12230,
-        "spread": 110
-      },
-      {
-        "name": "MKBank",
-        "buy": 12115,
-        "sell": 12230,
-        "spread": 115
-      },
-      {
-        "name": "Aloqabank",
-        "buy": 12115,
-        "sell": 12220,
-        "spread": 105
-      },
-      {
-        "name": "Octobank",
-        "buy": 12095,
-        "sell": 12200,
-        "spread": 105
-      },
-      {
-        "name": "Ipoteka bank",
-        "buy": 12090,
-        "sell": 12225,
-        "spread": 135
+        "sell": 12250,
+        "spread": 125
       }
     ],
     "RUB": [
@@ -155,16 +149,16 @@
         "spread": 21
       },
       {
+        "name": "Asia Alliance Bank",
+        "buy": 126,
+        "sell": 152,
+        "spread": 26
+      },
+      {
         "name": "APEXBANK",
         "buy": 123,
         "sell": 142,
         "spread": 19
-      },
-      {
-        "name": "Asia Alliance Bank",
-        "buy": 120,
-        "sell": 148,
-        "spread": 28
       },
       {
         "name": "O‘zbekiston Milliy banki",
@@ -175,8 +169,8 @@
       {
         "name": "Kapitalbank",
         "buy": 118,
-        "sell": 144,
-        "spread": 26
+        "sell": 143,
+        "spread": 25
       },
       {
         "name": "Poytaxt bank",
@@ -203,18 +197,6 @@
         "spread": 62
       },
       {
-        "name": "Ipak Yuli Bank",
-        "buy": 80,
-        "sell": 149,
-        "spread": 69
-      },
-      {
-        "name": "Turon bank",
-        "buy": 80,
-        "sell": 148,
-        "spread": 68
-      },
-      {
         "name": "Tenge Bank",
         "buy": 80,
         "sell": 148,
@@ -225,6 +207,18 @@
         "buy": 80,
         "sell": 147,
         "spread": 67
+      },
+      {
+        "name": "Turon bank",
+        "buy": 80,
+        "sell": 148,
+        "spread": 68
+      },
+      {
+        "name": "Ipak Yuli Bank",
+        "buy": 80,
+        "sell": 149,
+        "spread": 69
       },
       {
         "name": "Hayot Bank",
@@ -245,27 +239,27 @@
         "spread": 100
       },
       {
-        "name": "Xalq Banki",
-        "buy": 50,
-        "sell": 148,
-        "spread": 98
-      },
-      {
         "name": "BRB",
         "buy": 50,
         "sell": 148,
         "spread": 98
       },
       {
-        "name": "Anorbank",
-        "buy": 0,
-        "sell": 151,
-        "spread": 0
+        "name": "Xalq Banki",
+        "buy": 50,
+        "sell": 148,
+        "spread": 98
       },
       {
         "name": "O‘zsanoatqurilishbank",
         "buy": 0,
-        "sell": 148,
+        "sell": 147,
+        "spread": 0
+      },
+      {
+        "name": "Anorbank",
+        "buy": 0,
+        "sell": 151,
         "spread": 0
       },
       {
@@ -277,22 +271,10 @@
     ],
     "EUR": [
       {
-        "name": "O‘zsanoatqurilishbank",
-        "buy": 13100,
-        "sell": 13400,
-        "spread": 300
-      },
-      {
         "name": "O‘zbekiston Milliy banki",
-        "buy": 13040,
+        "buy": 13020,
         "sell": 13250,
-        "spread": 210
-      },
-      {
-        "name": "Asia Alliance Bank",
-        "buy": 13000,
-        "sell": 13250,
-        "spread": 250
+        "spread": 230
       },
       {
         "name": "Hayot Bank",
@@ -301,10 +283,28 @@
         "spread": 500
       },
       {
+        "name": "O‘zsanoatqurilishbank",
+        "buy": 13000,
+        "sell": 13400,
+        "spread": 400
+      },
+      {
         "name": "Aloqabank",
         "buy": 13000,
         "sell": 14000,
         "spread": 1000
+      },
+      {
+        "name": "Octobank",
+        "buy": 12950,
+        "sell": 13260,
+        "spread": 310
+      },
+      {
+        "name": "Asia Alliance Bank",
+        "buy": 12950,
+        "sell": 13250,
+        "spread": 300
       },
       {
         "name": "Anorbank",
@@ -317,12 +317,6 @@
         "buy": 12900,
         "sell": 13400,
         "spread": 500
-      },
-      {
-        "name": "Octobank",
-        "buy": 12870,
-        "sell": 13180,
-        "spread": 310
       },
       {
         "name": "Tenge Bank",
@@ -356,8 +350,8 @@
       },
       {
         "name": "Trastbank",
-        "buy": 12800,
-        "sell": 13300,
+        "buy": 12750,
+        "sell": 13250,
         "spread": 500
       },
       {
@@ -367,34 +361,58 @@
         "spread": 600
       },
       {
-        "name": "Orient Finans Bank",
-        "buy": 12700,
-        "sell": 13600,
-        "spread": 900
-      },
-      {
         "name": "APEXBANK",
         "buy": 12700,
         "sell": 13400,
         "spread": 700
       },
       {
+        "name": "Orient Finans Bank",
+        "buy": 12700,
+        "sell": 13600,
+        "spread": 900
+      },
+      {
         "name": "Ipak Yuli Bank",
-        "buy": 12590,
-        "sell": 13210,
+        "buy": 12560,
+        "sell": 13180,
         "spread": 620
       },
       {
         "name": "Kapitalbank",
-        "buy": 12580,
-        "sell": 13180,
+        "buy": 12560,
+        "sell": 13160,
         "spread": 600
+      },
+      {
+        "name": "ABB Davr",
+        "buy": 12500,
+        "sell": 13300,
+        "spread": 800
+      },
+      {
+        "name": "Turon bank",
+        "buy": 12500,
+        "sell": 14500,
+        "spread": 2000
       },
       {
         "name": "Garant bank",
         "buy": 12500,
         "sell": 15000,
         "spread": 2500
+      },
+      {
+        "name": "Universal bank",
+        "buy": 12500,
+        "sell": 15000,
+        "spread": 2500
+      },
+      {
+        "name": "Ipoteka bank",
+        "buy": 12500,
+        "sell": 13550,
+        "spread": 1050
       },
       {
         "name": "Infinbank",
@@ -407,47 +425,17 @@
         "buy": 12500,
         "sell": 13300,
         "spread": 800
-      },
-      {
-        "name": "Davr bank",
-        "buy": 12500,
-        "sell": 13300,
-        "spread": 800
-      },
-      {
-        "name": "Turon bank",
-        "buy": 12500,
-        "sell": 14500,
-        "spread": 2000
-      },
-      {
-        "name": "Universal bank",
-        "buy": 12500,
-        "sell": 15000,
-        "spread": 2500
-      },
-      {
-        "name": "Ipoteka bank",
-        "buy": 12450,
-        "sell": 13500,
-        "spread": 1050
       }
     ]
   },
   "cbu": {
-    "USD": 12185.77,
-    "EUR": 13141.13,
-    "RUB": 147.22
+    "USD": 12198.58,
+    "EUR": 13120.79,
+    "RUB": 146.69
   },
   "source": "bank.uz",
-  "updated": "2026-12-13T18:36:47Z",
+  "updated": "2026-12-14T20:11:08Z",
   "history": [
-    {
-      "date": "2026-11-13",
-      "USD": 12014.37,
-      "EUR": 13280.68,
-      "RUB": 146.19
-    },
     {
       "date": "2026-11-14",
       "USD": 12014.37,
@@ -621,6 +609,12 @@
       "USD": 12185.77,
       "EUR": 13141.13,
       "RUB": 147.22
+    },
+    {
+      "date": "2026-12-14",
+      "USD": 12198.58,
+      "EUR": 13120.79,
+      "RUB": 146.69
     }
   ]
 }
