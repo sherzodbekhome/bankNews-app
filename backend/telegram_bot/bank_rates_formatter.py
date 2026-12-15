@@ -4,7 +4,9 @@ Banklar ma'lumotlari bilan formatted posts
 """
 import logging
 from datetime import datetime
-from typing import Any, Dict
+from typing import Dict
+
+from telegram_bot.html_text import escape
 
 logger = logging.getLogger(__name__)
 
@@ -62,7 +64,7 @@ class BankRatesFormatter:
             buying = sorted(bank_data['buying_usd'], key=lambda x: x[1], reverse=True)[:10]
             message += "💵 <b>USD sotib olish | Покупка:</b>\n"
             for name, rate in buying:
-                message += f"  {name} — <b>{rate:,}</b>\n".replace(",", " ")
+                message += f"  {escape(name)} — <b>{rate:,}</b>\n".replace(",", " ")
             message += f"{BOT_LINK}\n\n"
 
         # ── USD sotish — TOP 10 (eng arzoni) ──
@@ -70,7 +72,7 @@ class BankRatesFormatter:
             selling = sorted(bank_data['selling_usd'], key=lambda x: x[1])[:10]
             message += "💵 <b>USD sotish | Продажа:</b>\n"
             for name, rate in selling:
-                message += f"  {name} — <b>{rate:,}</b>\n".replace(",", " ")
+                message += f"  {escape(name)} — <b>{rate:,}</b>\n".replace(",", " ")
             message += f"{BOT_LINK}\n\n"
 
         # ── RUB sotib olish — TOP 5 (eng qimati) ──
@@ -78,7 +80,7 @@ class BankRatesFormatter:
             buying_rub = sorted(bank_data['buying_rub'], key=lambda x: x[1], reverse=True)[:5]
             message += "🇷🇺 <b>RUB sotib olish | Покупка:</b>\n"
             for name, rate in buying_rub:
-                message += f"  {name} — <b>{rate:,}</b>\n".replace(",", " ")
+                message += f"  {escape(name)} — <b>{rate:,}</b>\n".replace(",", " ")
             message += f"{BOT_LINK}\n\n"
 
         message = message.rstrip()

@@ -1,222 +1,258 @@
 ﻿"""
-APScheduler — kanalga avtomatik post yuborish.
-Har kuni soat 09:00, 14:00 va 18:00 da Toshkent vaqti bo'yicha.
+APScheduler — kanal postlari, kurs ogohlantirishlari va kunlik tozalash.
+
+Postlar (Toshkent vaqti): 09:35 va 12:10 — valyuta, 18:00 — kripto + metallar.
+Render free tier uxlab qolishi mumkin, shuning uchun:
+  • har bir jobda misfire_grace_time bor (uyg'ongandan keyin ham yuboriladi);
+  • /api/cron/tick ham run_due_posts() ni chaqiradi — o'tib ketgan slotni 90 daqiqa
+    ichida yetkazadi. Slot DB/Redis da atomik egallanadi, shuning uchun post ikki marta ketmaydi.
 """
 import asyncio
 import logging
-from datetime import datetime
+from dataclasses import dataclass
+from datetime import date, datetime, timedelta
 from typing import List, Optional
+from zoneinfo import ZoneInfo
+
+from core.database import DBUnavailable, db
+from core.redis_manager import redis_mgr
+from telegram_bot.html_text import sanitize_ai_html
 
 logger = logging.getLogger(__name__)
 
 try:
     from apscheduler.schedulers.asyncio import AsyncIOScheduler
     from apscheduler.triggers.cron import CronTrigger
+    from apscheduler.triggers.interval import IntervalTrigger
     _APScheduler = True
 except ImportError:
-    AsyncIOScheduler = None
-    CronTrigger      = None
-    _APScheduler     = False
+    AsyncIOScheduler = CronTrigger = IntervalTrigger = None
+    _APScheduler = False
     logger.warning("apscheduler o'rnatilmagan — jadval o'chirilgan")
+
+TASHKENT = ZoneInfo("Asia/Tashkent")
+
+# (job id, soat, daqiqa, post turi)
+POST_SLOTS = (
+    ("morning_rates", 9, 35, "currency"),
+    ("midday_rates", 12, 10, "currency"),
+    ("evening_crypto", 18, 0, "crypto"),
+)
+CATCH_UP_WINDOW = timedelta(minutes=90)
+POST_MISFIRE_GRACE = 45 * 60
+ALERT_INTERVAL_MIN = 15
+FOOTER = "@BankNews_official"
+BOT_LINK = '<a href="https://t.me/BankNews_Official_bot">📲 To\'liq kurs va valyuta hisob-kitobi uchun botga kiring</a>'
+
+
+@dataclass
+class Post:
+    """Asosiy matn + ixtiyoriy AI bloki: AI bloki xato bersa post usiz qayta yuboriladi."""
+    base: str
+    ai_block: str = ""
+    footer: str = FOOTER
+
+    def render(self, with_ai: bool = True) -> str:
+        parts = [self.base, self.ai_block if with_ai else "", self.footer]
+        return "\n\n".join(p for p in parts if p)
+
+
+def _ai_block(analysis: Optional[str]) -> str:
+    safe = sanitize_ai_html(analysis or "")
+    return f"🤖 <b>AI Tahlili</b>\n{safe}" if safe else ""
 
 
 class ChannelScheduler:
     def __init__(self):
-        self._scheduler: Optional[AsyncIOScheduler] = (
-            AsyncIOScheduler(timezone="Asia/Tashkent") if _APScheduler else None
-        )
-        self._bot  = None
+        self._scheduler = AsyncIOScheduler(timezone=TASHKENT) if _APScheduler else None
+        self._bot = None
         self._channels: List[str] = []
+        self._memory_claims: set = set()
 
     def init(self, bot, channels: List[str]):
-        self._bot      = bot
-        self._channels = channels
+        self._bot = bot
+        self._channels = list(channels)
+
+    # ── Ishga tushirish ───────────────────────────────────────────────────────
+
+    def _add_post_jobs(self):
+        for job_id, hour, minute, kind in POST_SLOTS:
+            self._scheduler.add_job(
+                self._scheduled_post, CronTrigger(hour=hour, minute=minute, timezone=TASHKENT),
+                args=(job_id, kind), id=job_id, replace_existing=True,
+                misfire_grace_time=POST_MISFIRE_GRACE, coalesce=True, max_instances=1,
+            )
 
     def start(self):
         if not self._scheduler:
             return
-        if not self._channels:
-            logger.warning("CHANNELS bo'sh — jadval ishlamaydi")
-            return
-
-        # 09:35 — valyuta kurslari (ertalabki)
+        if self._bot and self._channels:
+            self._add_post_jobs()
+        elif self._bot:
+            logger.warning("CHANNELS bo'sh — kanal postlari o'chiq")
+        if self._bot:
+            self._scheduler.add_job(
+                self._check_alerts, IntervalTrigger(minutes=ALERT_INTERVAL_MIN),
+                id="price_alerts", replace_existing=True,
+                misfire_grace_time=300, coalesce=True, max_instances=1,
+            )
+        # user_actions va loglar cheksiz o'smasligi uchun
         self._scheduler.add_job(
-            self._post_currency,
-            CronTrigger(hour=9, minute=35, timezone="Asia/Tashkent"),
-            id="morning_rates", replace_existing=True,
+            db.cleanup_old_data, CronTrigger(hour=3, minute=30, timezone=TASHKENT),
+            id="cleanup_old_data", replace_existing=True,
+            misfire_grace_time=6 * 3600, coalesce=True, max_instances=1,
         )
-        # 12:10 — valyuta kurslari (kunduzgi)
-        self._scheduler.add_job(
-            self._post_currency,
-            CronTrigger(hour=12, minute=10, timezone="Asia/Tashkent"),
-            id="midday_rates", replace_existing=True,
-        )
-        # 18:00 — kripto + metallar (kechki)
-        self._scheduler.add_job(
-            self._post_crypto_metals,
-            CronTrigger(hour=18, minute=0, timezone="Asia/Tashkent"),
-            id="evening_crypto", replace_existing=True,
-        )
-
         self._scheduler.start()
-        logger.info("Jadval ishga tushdi (09:35, 12:10, 18:00 Toshkent)")
+        logger.info("Jadval ishga tushdi: %s", ", ".join(j.id for j in self._scheduler.get_jobs()))
 
     def stop(self):
         if self._scheduler and self._scheduler.running:
             self._scheduler.shutdown(wait=False)
 
-    # ── Post yuboruvchi metodlar ──────────────────────────────────────────────
+    # ── Slot egallash ─────────────────────────────────────────────────────────
 
-    async def _acquire_post_lock(self, job_id: str, ttl: int = 300) -> bool:
+    async def _claim(self, slot: str, durable_only: bool) -> bool:
         """
-        Redis lock — faqat bitta instance post yuborsin.
-        True qaytarsa — lock olindi, post yuborish mumkin.
-        False qaytarsa — boshqa instance allaqachon yuboryapti.
+        True — shu jarayon postni yuboradi. Avval DB, keyin Redis. Ikkalasi ham yo'q bo'lsa
+        faqat xotira (restartdan keyin unutiladi) — shuning uchun cron catch-up unga tayanmaydi.
         """
+        if db.available:
+            try:
+                return await db.claim_post_slot(slot)
+            except DBUnavailable:
+                pass
         try:
-            from core.redis_manager import redis_mgr
-            if redis_mgr._ok():
-                key = f"post_lock:{job_id}"
-                result = await redis_mgr._redis.set(key, "1", nx=True, ex=ttl)
-                return result is not None
+            return await redis_mgr.acquire_once(f"post:{slot}", ttl=2 * 86400)
         except Exception:
             pass
-        return True  # Redis yo'q bo'lsa — har doim ruxsat
+        if durable_only or slot in self._memory_claims:
+            return False
+        self._memory_claims.add(slot)
+        return True
 
-    async def _send(self, text: str, job_id: str = ""):
+    async def _release(self, slot: str):
+        self._memory_claims.discard(slot)
+        await redis_mgr.release(f"post:{slot}")
+        if db.available:
+            try:
+                await db.release_post_slot(slot)
+            except DBUnavailable:
+                pass
+
+    # ── Postlar ───────────────────────────────────────────────────────────────
+
+    async def _run_slot(self, job_id: str, kind: str, day: date, durable_only: bool) -> bool:
         if not self._bot or not self._channels:
-            return
+            return False
+        slot = f"{job_id}_{day.isoformat()}"
+        if not await self._claim(slot, durable_only):
+            return False
+        try:
+            post = await (self.build_currency_post() if kind == "currency" else self.build_crypto_metals_post())
+        except Exception:
+            logger.exception("Post tayyorlashda xato (%s)", slot)
+            post = None
+        if post is None:
+            # Ma'lumot yo'q — slotni bo'shatamiz, keyingi tick qayta urinadi
+            await self._release(slot)
+            return False
+        await self._send_post(post)
+        return True
 
-        # Redis lock — ikki instance bir vaqtda post yubora olmasin
-        if job_id:
-            if not await self._acquire_post_lock(job_id):
-                logger.warning(f"Post lock band ({job_id}) — boshqa instance yuboryapti, o'tkazib yuborildi")
-                return
+    async def _scheduled_post(self, job_id: str, kind: str):
+        await self._run_slot(job_id, kind, datetime.now(TASHKENT).date(), durable_only=False)
 
+    async def run_due_posts(self, now: Optional[datetime] = None) -> List[str]:
+        """Cron tick: vaqti kelgan, lekin hali yuborilmagan slotlarni yuboradi."""
+        now = now or datetime.now(TASHKENT)
+        posted = []
+        for job_id, hour, minute, kind in POST_SLOTS:
+            slot_time = now.replace(hour=hour, minute=minute, second=0, microsecond=0)
+            if slot_time <= now < slot_time + CATCH_UP_WINDOW:
+                if await self._run_slot(job_id, kind, now.date(), durable_only=True):
+                    posted.append(job_id)
+        return posted
+
+    async def _send_post(self, post: Post) -> int:
+        from aiogram.exceptions import TelegramBadRequest
+
+        delivered = 0
         for channel in self._channels:
             try:
-                await self._bot.send_message(
-                    channel, text,
-                    parse_mode="HTML",
-                    disable_web_page_preview=True,
-                )
-                logger.info(f"Kanal posti yuborildi → {channel}")
+                await self._bot.send_message(channel, post.render(True), parse_mode="HTML",
+                                             disable_web_page_preview=True)
+                delivered += 1
+            except TelegramBadRequest as e:
+                # Ko'pincha AI matnidagi HTML xatosi — AI blokisiz qayta yuboramiz
+                logger.warning("Kanal post rad etildi (%s): %s — AI blokisiz qayta", channel, e.message)
+                try:
+                    await self._bot.send_message(channel, post.render(False), parse_mode="HTML",
+                                                 disable_web_page_preview=True)
+                    delivered += 1
+                except Exception as e2:
+                    logger.error("Kanal post xatosi (%s): %s", channel, type(e2).__name__)
             except Exception as e:
-                logger.error(f"Kanal post xatosi ({channel}): {e}")
+                logger.error("Kanal post xatosi (%s): %s", channel, type(e).__name__)
             await asyncio.sleep(0.5)
+        logger.info("Kanal posti: %s/%s kanalga yuborildi", delivered, len(self._channels))
+        return delivered
 
-    async def build_currency_text(self) -> Optional[str]:
-        """09:35 / 12:10 post matni — kanal va admin uchun bir xil"""
-        from backend.api_handlers import CBUHandler, BankUzHandler
-        from telegram_bot.bank_rates_formatter import BankRatesFormatter
+    async def build_currency_post(self) -> Optional[Post]:
+        from backend.api_handlers import BankUzHandler, CBUHandler
         from telegram_bot.ai_analyzer import get_ai_analyzer
+        from telegram_bot.bank_rates_formatter import BankRatesFormatter
 
         cbu_data, bank_data = await asyncio.gather(
-            CBUHandler.get_rates(),
-            BankUzHandler.get_commercial_rates(),
-            return_exceptions=True,
+            CBUHandler.get_rates(), BankUzHandler.get_commercial_rates(), return_exceptions=True,
         )
-        if isinstance(cbu_data,  Exception): cbu_data  = None
-        if isinstance(bank_data, Exception): bank_data = None
-
-        if cbu_data:
-            from core.cache_manager import CacheManager
-            rates_flat = {k: v["rate"] for k, v in cbu_data.items() if "rate" in v}
-            CacheManager.set_cache("currency", rates_flat, ttl=3600)
+        cbu_data = None if isinstance(cbu_data, Exception) else cbu_data
+        bank_data = None if isinstance(bank_data, Exception) else bank_data
+        if not cbu_data and not bank_data:
+            return None
 
         cbu_rates = {}
-        if cbu_data:
-            for ccy, info in cbu_data.items():
-                cbu_rates[ccy]                   = info.get("rate", 0)
-                cbu_rates[f"diff_{ccy.lower()}"] = info.get("diff", 0)
-        if bank_data and cbu_rates:
-            bank_data["cbu_rate"] = cbu_rates
+        for ccy, info in (cbu_data or {}).items():
+            cbu_rates[ccy] = info.get("rate", 0)
+            cbu_rates[f"diff_{ccy.lower()}"] = info.get("diff", 0)
+        if bank_data:
+            bank_data = {**bank_data, "cbu_rate": cbu_rates}
 
-        text = BankRatesFormatter.format_complete_rates(
-            currency_rates=cbu_rates,
-            bank_data=bank_data,
-        )
-        ai = get_ai_analyzer()
-        analysis = await ai.analyze_currency(cbu_rates, bank_data)
-        if analysis:
-            text += f"\n\n🤖 <b>AI Tahlili</b>\n{analysis}"
-        text += "\n\n@BankNews_official"
-        return text
+        base = BankRatesFormatter.format_complete_rates(currency_rates=cbu_rates, bank_data=bank_data)
+        analysis = await get_ai_analyzer().analyze_currency(cbu_rates, bank_data)
+        return Post(base=base, ai_block=_ai_block(analysis))
 
-    async def build_crypto_metals_text(self) -> Optional[str]:
-        """18:00 post matni — kanal va admin uchun bir xil"""
-        from backend.api_handlers import CryptoHandler, MetalsHandler, CBUHandler
-        from telegram_bot.formatters import MessageFormatter
+    async def build_crypto_metals_post(self) -> Optional[Post]:
+        from backend.api_handlers import CBUHandler, CryptoHandler, MetalsHandler
         from telegram_bot.ai_analyzer import get_ai_analyzer
+        from telegram_bot.formatters import MessageFormatter
 
         cbu_data, crypto_data, metals_data = await asyncio.gather(
-            CBUHandler.get_rates(),
-            CryptoHandler.get_crypto_prices(),
-            MetalsHandler.get_metals_prices(),
+            CBUHandler.get_rates(), CryptoHandler.get_crypto_prices(), MetalsHandler.get_metals_prices(),
             return_exceptions=True,
         )
-        if isinstance(cbu_data,    Exception): cbu_data    = None
-        if isinstance(crypto_data, Exception): crypto_data = None
-        if isinstance(metals_data, Exception): metals_data = None
+        cbu_data = None if isinstance(cbu_data, Exception) else cbu_data
+        crypto_data = None if isinstance(crypto_data, Exception) else crypto_data
+        metals_data = None if isinstance(metals_data, Exception) else metals_data
+        if not crypto_data and not metals_data:
+            return None
 
-        usd_rate = None
-        if cbu_data and "USD" in cbu_data:
-            usd_rate = cbu_data["USD"].get("rate")
-            from core.cache_manager import CacheManager
-            rates_flat = {k: v["rate"] for k, v in cbu_data.items() if "rate" in v}
-            CacheManager.set_cache("currency", rates_flat, ttl=3600)
-
+        usd_rate = ((cbu_data or {}).get("USD") or {}).get("rate")
+        flat_crypto = {k: v["price"] for k, v in (crypto_data or {}).items() if "price" in v}
         parts = []
-        if crypto_data:
-            flat_crypto = {k: v["price"] for k, v in crypto_data.items() if "price" in v}
+        if flat_crypto:
             parts.append(MessageFormatter.format_crypto_post(flat_crypto, usd_rate))
         if metals_data:
-            parts.append(MessageFormatter.format_metals_section(metals_data))
+            parts.append(MessageFormatter.format_metals_section(metals_data, usd_rate))
+        analysis = await get_ai_analyzer().analyze_crypto_metals(flat_crypto, metals_data or {})
+        return Post(base="\n\n".join(parts), ai_block=_ai_block(analysis), footer=f"{BOT_LINK}\n{FOOTER}")
 
-        if crypto_data or metals_data:
-            ai = get_ai_analyzer()
-            flat_crypto = {k: v["price"] for k, v in (crypto_data or {}).items() if "price" in v}
-            analysis = await ai.analyze_crypto_metals(flat_crypto, metals_data or {})
-            if analysis:
-                parts.append(f"🤖 <b>AI Tahlili</b>\n{analysis}")
+    async def _check_alerts(self):
+        from backend.alerts import check_alerts
 
-        if not parts:
-            return None
-        text = "\n\n".join(parts)
-        text += '\n\n<a href="https://t.me/BankNews_Official_bot">📲 To\'liq kurs va valyuta hisob-kitobi uchun botga kiring</a>'
-        text += "\n@BankNews_official"
-        return text
-
-    async def _post_currency(self):
-        from datetime import date
-        job_id = f"currency_{date.today().isoformat()}"
         try:
-            text = await self.build_currency_text()
-            if text:
-                await self._send(text, job_id=job_id)
-        except Exception as e:
-            logger.error(f"_post_currency xatosi: {e}", exc_info=True)
-
-    async def _post_crypto_metals(self):
-        from datetime import date
-        job_id = f"crypto_{date.today().isoformat()}"
-        try:
-            text = await self.build_crypto_metals_text()
-            if text:
-                await self._send(text, job_id=job_id)
-        except Exception as e:
-            logger.error(f"_post_crypto_metals xatosi: {e}", exc_info=True)
-
-    # ── Qo'lda ishga tushirish (admin buyrug'i) ───────────────────────────────
-
-    async def trigger_currency_post(self):
-        await self._post_currency()
-
-    async def trigger_crypto_post(self):
-        await self._post_crypto_metals()
+            await check_alerts(self._bot)
+        except Exception:
+            logger.exception("Alert tekshiruvida xato")
 
 
 scheduler = ChannelScheduler()
-
-
-

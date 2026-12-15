@@ -1,13 +1,17 @@
 """
-Gemini AI orqali kuchaytirilgan moliyaviy bozor tahlili.
-Valyuta, kripto va metallar uchun alohida professional promptlar.
+Gemini AI orqali moliyaviy bozor tahlili.
+
+  • analyze_currency / analyze_crypto_metals — kanal postlari uchun (<b>/<i> ruxsat,
+    natija baribir html_text.sanitize_ai_html dan o'tadi)
+  • analyze_web — /api/ai/analyze uchun oddiy matn (HTML yo'q)
+Model: env GEMINI_MODEL (standart gemini-2.5-flash). Kalitlar: GEMINI_API_KEYS (rotatsiya).
 """
 import asyncio
 import logging
 from datetime import datetime
-from typing import Optional, Dict
+from typing import Dict, Optional
 
-from core.config import GEMINI_API_KEYS
+from core.config import GEMINI_API_KEYS, GEMINI_MODEL
 
 logger = logging.getLogger(__name__)
 
@@ -19,27 +23,34 @@ except ImportError:
     GEMINI_AVAILABLE = False
     logger.warning("google-genai moduli o'rnatilmagan: pip install google-genai")
 
-_MODEL = "gemini-2.5-flash"
-
 _PERSONA = (
     "Sen O'zbekiston moliya bozorini yaxshi biladigan tajribali moliyaviy tahlilchisan. "
     "Odamlarga oddiy, amaliy va foydali maslahat berasan. "
-    "Telegram post uchun HTML teglari ishlata olasan (<b>, <i>). "
     "Ortiqcha akademik tushuntirish yo'q — faqat muhim narsalar."
 )
 
 
+def _num(value) -> float:
+    """Raqam yoki {"price": ...} ko'rinishidagi qiymatni float ga aylantiradi (eski TypeError sababi)."""
+    if isinstance(value, dict):
+        value = value.get("price", value.get("rate", 0))
+    try:
+        return float(value or 0)
+    except (TypeError, ValueError):
+        return 0.0
+
+
 class AIAnalyzer:
     """
-    Gemini API key rotatsiyasi:
-    Bir kalit 429 (quota tugagan) qaytarsa — keyingi kalitga o'tadi.
-    Barcha kalitlar tugasa — None qaytaradi.
+    Gemini API kalit rotatsiyasi: bir kalit 429 (quota) qaytarsa keyingisiga o'tadi.
+    Barcha kalitlar tugasa — None (chaqiruvchi ma'lumotga asoslangan zaxira matn ishlatadi).
     """
 
-    def __init__(self):
-        self._keys = GEMINI_API_KEYS[:]  # nusxa
-        self._idx = 0                     # joriy kalit indeksi
-        self._clients: Dict[str, any] = {}
+    def __init__(self, keys=None, model: str = GEMINI_MODEL):
+        self._keys = list(GEMINI_API_KEYS if keys is None else keys)
+        self._model = model
+        self._idx = 0
+        self._clients: Dict[str, object] = {}
         self._build_clients()
 
     def _build_clients(self):
@@ -50,92 +61,77 @@ class AIAnalyzer:
                 try:
                     self._clients[key] = genai.Client(api_key=key)
                 except Exception as e:
-                    logger.warning(f"Gemini kalit yaratishda xato: {e}")
+                    logger.warning("Gemini client yaratishda xato: %s", type(e).__name__)
+
+    @property
+    def enabled(self) -> bool:
+        return bool(self._clients)
 
     @property
     def client(self):
         if not self._keys:
             return None
-        key = self._keys[self._idx % len(self._keys)]
-        return self._clients.get(key)
+        return self._clients.get(self._keys[self._idx % len(self._keys)])
 
     def _next_key(self):
-        """Keyingi kalitga o'tish"""
         if len(self._keys) > 1:
             self._idx = (self._idx + 1) % len(self._keys)
-            logger.warning(f"Gemini kalit rotatsiyasi: {self._idx + 1}/{len(self._keys)}")
+            logger.warning("Gemini kalit rotatsiyasi: %s/%s", self._idx + 1, len(self._keys))
 
     async def _ask(self, prompt: str) -> Optional[str]:
-        if not self._keys or not GEMINI_AVAILABLE:
+        if not self.enabled:
             return None
         loop = asyncio.get_running_loop()
-
-        # Barcha kalitlarni bir marta sinab ko'rish
         for _ in range(len(self._keys)):
             client = self.client
             if not client:
                 self._next_key()
                 continue
             try:
+                # SDK sinxron — event loop'ni to'smaslik uchun executor
                 response = await loop.run_in_executor(
-                    None,
-                    lambda c=client: c.models.generate_content(
-                        model=_MODEL,
-                        contents=prompt,
-                    )
+                    None, lambda c=client: c.models.generate_content(model=self._model, contents=prompt)
                 )
-                return response.text.strip()
+                return (getattr(response, "text", None) or "").strip() or None
             except Exception as e:
                 msg = str(e)
                 if "429" in msg or "RESOURCE_EXHAUSTED" in msg or "quota" in msg.lower():
-                    logger.warning(f"Gemini 429 — kalit {self._idx + 1} tugadi, keyingisiga o'tish...")
+                    logger.warning("Gemini 429 — kalit %s tugadi, keyingisiga o'tish", self._idx + 1)
                     self._next_key()
                     continue
-                logger.error(f"Gemini API xatosi: {e}")
+                logger.error("Gemini API xatosi: %s", type(e).__name__)
                 return None
-
-        logger.error("Barcha Gemini kalitlari quota tugagan!")
+        logger.error("Barcha Gemini kalitlari quota tugagan")
         return None
 
-    async def analyze_currency(
-        self,
-        currency_data: dict,
-        bank_data: dict = None,
-    ) -> Optional[str]:
-        """Valyuta + bank kurslari tahlili — 09:45 va 12:00 post uchun."""
-        if not self.client:
+    # ── Kanal postlari ────────────────────────────────────────────────────────
+
+    async def analyze_currency(self, currency_data: dict, bank_data: dict = None) -> Optional[str]:
+        """Valyuta + bank kurslari tahlili — 09:35 va 12:10 postlari uchun."""
+        if not self.enabled:
             return None
+        usd = _num(currency_data.get("USD"))
+        eur = _num(currency_data.get("EUR"))
+        rub = _num(currency_data.get("RUB"))
+        diff_usd = _num(currency_data.get("diff_usd"))
+        arrow = "ko'tarildi" if diff_usd > 0 else ("tushdi" if diff_usd < 0 else "o'zgarmadi")
+        cbu_diff = f"CBU rasmiy kurs kechagiga nisbatan {arrow} ({diff_usd:+.2f} so'm)"
 
-        usd  = currency_data.get("USD", 0)
-        eur  = currency_data.get("EUR", 0)
-        rub  = currency_data.get("RUB", 0)
-
-        cbu_diff   = ""
         bank_block = ""
-        best_buy_name = best_sell_name = ""
-
         if bank_data:
-            cbu = bank_data.get("cbu_rate", {})
-            diff_usd = cbu.get("diff_usd", 0)
-            arrow = "⬆️ ko'tarildi" if diff_usd > 0 else ("⬇️ tushdi" if diff_usd < 0 else "➡️ o'zgarmadi")
-            cbu_diff = f"CBU rasmiy kurs kecha nisbatan {arrow} ({diff_usd:+.2f} so'm)"
-
-            buying  = sorted(bank_data.get("buying_usd",  []), key=lambda x: x[1], reverse=True)
+            buying = sorted(bank_data.get("buying_usd", []), key=lambda x: x[1], reverse=True)
             selling = sorted(bank_data.get("selling_usd", []), key=lambda x: x[1])
-
             if buying and selling:
-                best_buy_name  = buying[0][0]
-                best_sell_name = selling[0][0]
-                spread = selling[0][1] - buying[0][1]
+                top = buying[:5]
                 bank_block = (
-                    f"Eng yuqori xarid narxi:  {best_buy_name} — {buying[0][1]:,} so'm\n"
-                    f"Eng qulay sotish narxi: {best_sell_name} — {selling[0][1]:,} so'm\n"
-                    f"Bank spread (farq): {spread:,} so'm\n"
-                    f"O'rtacha bozor: top-5 xarid o'rtacha "
-                    f"{sum(r for _, r in buying[:5]) // 5:,} so'm"
+                    f"Eng yuqori xarid narxi:  {buying[0][0]} — {buying[0][1]:,.0f} so'm\n"
+                    f"Eng qulay sotish narxi: {selling[0][0]} — {selling[0][1]:,.0f} so'm\n"
+                    f"Bank spread (farq): {selling[0][1] - buying[0][1]:,.0f} so'm\n"
+                    f"Top-5 xarid o'rtachasi: {sum(r for _, r in top) / len(top):,.0f} so'm"
                 ).replace(",", " ")
 
         prompt = f"""{_PERSONA}
+Telegram post uchun faqat <b> va <i> HTML teglarini ishlatishing mumkin.
 
 === BUGUNGI BOZOR ({datetime.now().strftime('%d.%m.%Y %H:%M')}) ===
 
@@ -146,124 +142,89 @@ CBU RASMIY KURS:
   {cbu_diff}
 
 TIJORAT BANKLAR:
-{bank_block if bank_block else "  Bank ma'lumotlari mavjud emas"}
+{bank_block or "  Bank ma'lumotlari mavjud emas"}
 
-=== JAVOB FORMATI (AYNAN SHU KO'RINISHDA YOZ) ===
+=== JAVOB FORMATI ===
 
 <b>📊 Bugungi vaziyat:</b>
-Bugun USD kursi [o'sdi/pasaydi] [emoji]. CBU rasmiy kursi [aniq raqam] so'mni tashkil etib, kechagi kunga nisbatan [+/-raqam] so'mga [o'sdi/arzonlashdi].
+USD kursi qanday o'zgargani, CBU kursi va kechagi farq.
 
 <b>🏦 Eng foydali bank:</b>
-Dollar SOTIB OLISH uchun eng yuqori narx bermoqda: [bank nomi] — [kurs] so'm.
-Dollar SOTISH uchun eng arzon: [bank nomi] — [kurs] so'm.
+Dollar sotib olish va sotish uchun eng foydali banklar va kurslar.
 
 <b>💡 Bugungi maslahat:</b>
-[Kurs tendensiyasi haqida amaliy maslahat]. Banklararo spread ([spread miqdori] so'm) [baholash].
+Kurs tendensiyasi va spread haqida amaliy maslahat.
 
 QOIDALAR:
-- Sarlavhadan KEYIN yangi qatordan matn yoz
-- Qavslar [] ISHLATMA — haqiqiy ma'lumotlarni yoz
-- HTML: faqat <b> sarlavhalarda
-- Har bir bo'lim orasida bo'sh qator qo'y
-- Emoji ishlat ammo ortiqcha emas
-- Raqamlar: aniq, vergullar bilan (11,979.64)"""
-
+- Sarlavhadan keyin yangi qatordan yoz, bo'limlar orasida bo'sh qator
+- Faqat yuqoridagi haqiqiy raqamlardan foydalan, o'ylab topma
+- HTML: faqat <b> sarlavhalarda; boshqa teg ishlatma
+- Emoji me'yorida"""
         return await self._ask(prompt)
 
-    async def analyze_crypto_metals(
-        self,
-        crypto_data: dict,
-        metals_data: dict,
-    ) -> Optional[str]:
-        """Kripto + metallar tahlili — 18:00 post uchun."""
-        if not self.client:
+    async def analyze_crypto_metals(self, crypto_data: dict, metals_data: dict) -> Optional[str]:
+        """Kripto + metallar tahlili — 18:00 posti uchun."""
+        if not self.enabled:
             return None
-
-        btc    = crypto_data.get("BTC", 0)
-        eth    = crypto_data.get("ETH", 0)
-        sol    = crypto_data.get("SOL", 0)
-        ton    = crypto_data.get("TON", 0)
-        usdt   = crypto_data.get("USDT", 1)
-        gold   = metals_data.get("Gold", 0)
-        silver = metals_data.get("Silver", 0)
-
-        # Oltin tarixiy kontekst
-        gold_level = ""
-        if gold > 3200:
-            gold_level = "Tarixiy rekord darajasida (>$3200)"
-        elif gold > 3000:
-            gold_level = "Yuqori daraja ($3000 dan yuqori)"
-        elif gold > 2500:
-            gold_level = "O'rta-yuqori daraja"
-        else:
-            gold_level = "O'rta daraja"
-
-        # BTC kontekst
-        btc_level = ""
-        if btc > 100_000:
-            btc_level = "Tarixiy maksimum zonasida"
-        elif btc > 80_000:
-            btc_level = "Kuchli zona ($80k-$100k)"
-        elif btc > 50_000:
-            btc_level = "O'rta zona"
-        else:
-            btc_level = "Past zona"
+        btc, eth = _num(crypto_data.get("BTC")), _num(crypto_data.get("ETH"))
+        sol, ton = _num(crypto_data.get("SOL")), _num(crypto_data.get("TON"))
+        gold, silver = _num(metals_data.get("Gold")), _num(metals_data.get("Silver"))
 
         prompt = f"""{_PERSONA}
+Telegram post uchun faqat <b> va <i> HTML teglarini ishlatishing mumkin.
 
 === BUGUNGI BOZOR ({datetime.now().strftime('%d.%m.%Y %H:%M')}) ===
 
 KRIPTOVALYUTALAR:
-  BTC  = ${btc:,.0f}  [{btc_level}]
-  ETH  = ${eth:,.0f}
-  SOL  = ${sol:,.0f}
-  TON  = ${ton:,.2f}
-  USDT = ${usdt:.2f}
+  BTC = ${btc:,.0f}
+  ETH = ${eth:,.0f}
+  SOL = ${sol:,.0f}
+  TON = ${ton:,.2f}
 
 QIMMATBAHO METALLAR:
-  Oltin  = ${gold:,.2f}/oz  [{gold_level}]
+  Oltin  = ${gold:,.2f}/oz
   Kumush = ${silver:,.2f}/oz
 
-=== JAVOB FORMATI (AYNAN SHU KO'RINISHDA YOZ) ===
+=== JAVOB FORMATI ===
 
 <b>₿ Kripto holati:</b>
-BTC va umumiy kripto bozori haqida 1-2 qator yoz.
+BTC va umumiy kripto bozori haqida 1-2 qator.
 
 <b>🥇 Oltin signali:</b>
-Oltin narxi haqida 1-2 qator yoz.
+Oltin narxi haqida 1-2 qator.
 
 <b>💡 Bugungi tavsiya:</b>
 Eng muhim amaliy maslahat 1-2 qator.
 
-QOIDALAR: Sarlavhadan KEYIN yangi qatordan matn yoz. Qavslar [] ISHLATMA. HTML: faqat <b>. Emoji ishlat."""
-
+QOIDALAR: Sarlavhadan keyin yangi qatordan yoz. Faqat berilgan raqamlar. HTML: faqat <b>."""
         return await self._ask(prompt)
 
-    async def analyze_market(
-        self,
-        currency_data: dict,
-        crypto_data: dict,
-        metals_data: dict,
-        bank_data: dict = None,
-        trends: dict = None,
-    ) -> Optional[str]:
-        """Asosiy interfeys — bot.py chaqiradi."""
-        if currency_data and not crypto_data:
-            return await self.analyze_currency(currency_data, bank_data)
-        if crypto_data or metals_data:
-            return await self.analyze_crypto_metals(crypto_data or {}, metals_data or {})
-        return None
+    # ── Web (/api/ai/analyze) ─────────────────────────────────────────────────
 
-    @staticmethod
-    def get_default_analysis() -> str:
-        return "📊 Bozor barqaror. Keskin o'zgarishlar kutilmayapti."
+    async def analyze_web(self, market_summary: str) -> Optional[str]:
+        """Oddiy matn: HTML yo'q, paragraflar bo'sh qator bilan ajratilgan."""
+        if not self.enabled:
+            return None
+        prompt = f"""{_PERSONA}
+
+Quyidagi haqiqiy ma'lumotlar asosida O'zbekistondagi oddiy foydalanuvchi uchun
+qisqa bozor tahlili yoz (3 ta qisqa paragraf: vaziyat, eng foydali banklar, maslahat).
+
+{market_summary}
+
+QOIDALAR:
+- Faqat oddiy matn: HTML, markdown, yulduzcha (*) va jadval ISHLATMA
+- Paragraflar orasida bitta bo'sh qator
+- Faqat berilgan raqamlardan foydalan, o'ylab topma
+- Moliyaviy maslahat emas, ma'lumot ekanini yodda tut"""
+        return await self._ask(prompt)
 
 
-ai_analyzer: Optional[AIAnalyzer] = None
+_analyzer: Optional[AIAnalyzer] = None
 
 
 def get_ai_analyzer() -> AIAnalyzer:
-    global ai_analyzer
-    if ai_analyzer is None:
-        ai_analyzer = AIAnalyzer()
-    return ai_analyzer
+    global _analyzer
+    if _analyzer is None:
+        _analyzer = AIAnalyzer()
+    return _analyzer

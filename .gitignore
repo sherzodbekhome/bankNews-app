@@ -10,6 +10,7 @@ dist/
 build/
 .env
 .env.*
+!.env.example
 
 # Node
 node_modules/
@@ -29,8 +30,13 @@ desktop.ini
 *.log
 logs/
 
+# Test / vaqtinchalik fayllar
+.pytest_cache/
+*.tmp
+
 # Secrets
-config.py
+# Faqat ildizdagi config.py (backend/core/config.py — oddiy kod, unda maxfiy narsa yo'q)
+/config.py
 secrets.py
 firebase_key.json
 service_account*.json

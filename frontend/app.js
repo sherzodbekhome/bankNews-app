@@ -1,14 +1,51 @@
 ﻿// ── TELEGRAM ──
 const tg=window.Telegram?.WebApp;
+// Telegram metodi shu versiyada bormi (brauzerda skript yuklansa ham initData bo'sh, versiya 6.0 bo'ladi)
+const tgSupports=ver=>!!(tg?.initData&&tg.isVersionAtLeast?.(ver));
 if(tg){
   try{tg.ready();}catch(e){}
-  try{tg.enableClosingConfirmation?.();}catch(e){}
+  // Mini App to'liq balandlikda ochilsin (aks holda yarim ekran bo'lib qoladi)
+  try{tg.expand?.();}catch(e){}
+  // Yopishni tasdiqlash faqat formada saqlanmagan kiritish bo'lganda yoqiladi (pastda: setFormDirty)
+  if(tgSupports('6.2')) try{tg.disableClosingConfirmation();}catch(e){}
 }
 
 
 // ── PWA SERVICE WORKER ──
+// Yangi sw.js o'rnatilsa u "kutish" holatida qoladi; foydalanuvchi toast'dagi
+// "Yangilash" tugmasini bosgandagina faollashadi va sahifa qayta yuklanadi
+// (aks holda ishlab turgan sahifa o'rtasida fayllar almashib ketardi).
 if('serviceWorker' in navigator){
-  navigator.serviceWorker.register('sw.js').catch(()=>{});
+  let _swReloading=false;
+  const _swShowUpdate=reg=>{
+    if(!reg.waiting||!navigator.serviceWorker.controller) return; // birinchi o'rnatishda toast kerak emas
+    let t=document.getElementById('swToast');
+    if(!t){
+      t=document.createElement('div');
+      t.id='swToast';t.className='sw-toast';t.setAttribute('role','status');
+      t.innerHTML='<span>Yangi versiya mavjud</span><button type="button">Yangilash</button>';
+      document.body.appendChild(t);
+    }
+    t.querySelector('button').onclick=()=>{
+      _swReloading=true;
+      reg.waiting?.postMessage({type:'SKIP_WAITING'});
+    };
+    requestAnimationFrame(()=>t.classList.add('on'));
+  };
+  navigator.serviceWorker.addEventListener('controllerchange',()=>{
+    if(_swReloading) location.reload();
+  });
+  navigator.serviceWorker.register('sw.js').then(reg=>{
+    _swShowUpdate(reg);
+    reg.addEventListener('updatefound',()=>{
+      const nw=reg.installing;
+      nw?.addEventListener('statechange',()=>{if(nw.state==='installed')_swShowUpdate(reg);});
+    });
+    // Mini App uzoq ochiq turadi — ilovaga qaytilganda yangi versiyani tekshiramiz
+    document.addEventListener('visibilitychange',()=>{
+      if(document.visibilityState==='visible') reg.update().catch(()=>{});
+    });
+  }).catch(()=>{});
 }
 
 // ═══════════════════════════════════════════════════════════════
@@ -17,8 +54,8 @@ if('serviceWorker' in navigator){
 const STATE = {
   // API ma'lumotlari
   CBU:        {},     // CBU rasmiy kurslar { USD:{rate,diff}, EUR:..., ... }
-  CRYPTO:     {},     // Kripto narxlar  { BTC:{price,change_24h}, ... }
-  METALS:     {},     // Metallar        { Gold:float, Silver:float }
+  CRYPTO:     {},     // Kripto { BTC:{rank,name,image,cgId,usd,change,mcap,volume,supply,ath}, ... } — UZS render paytida
+  METALS:     {},     // Metallar (banks_data.json) { XAU:{usd,change}, XAG, XPT, XPD } — USD/unsiya
   BANK_RATES: {},     // bank.uz tijorat kurslar
 
   // Hisob-kitob
@@ -38,12 +75,68 @@ const STATE = {
   _mbHandler: null,
   _bbHandler: null,
 };
+window.__BN_STATE=STATE;
 // ═══════════════════════════════════════════════════════════════
+
+// ── XSS HIMOYA ──
+// Tashqi manbadan (bank nomi, P2P nik, AI matni, xato xabari) kelgan har qanday
+// matn innerHTML ga qo'yilishidan oldin shu orqali o'tishi shart.
+const _ESC_MAP={'&':'&amp;','<':'&lt;','>':'&gt;','"':'&quot;',"'":'&#39;','`':'&#96;'};
+function esc(s){
+  if(s===null||s===undefined) return '';
+  return String(s).replace(/[&<>"'`]/g,ch=>_ESC_MAP[ch]);
+}
+// HTML atribut qiymati uchun (data-*, title, alt). esc bilan bir xil, lekin
+// yangi qatorlarni ham kodlaydi — atribut ichida matn buzilmasin.
+function attr(s){
+  return esc(s).replace(/\r?\n/g,'&#10;');
+}
+// URL faqat http(s) bo'lsa qabul qilinadi — "javascript:" kabi sxemalarni to'sish uchun.
+function safeUrl(u){
+  const s=String(u||'').trim();
+  return /^https?:\/\//i.test(s)?s:'';
+}
+
+// ── TOAST — qisqa xabarlar (status, xato, "server uyg'onmoqda") ──
+function showToast(msg,{id='main',ms=2600,kind=''}={}){
+  let box=document.getElementById('bnToasts');
+  if(!box){
+    box=document.createElement('div');
+    box.id='bnToasts';box.className='bn-toasts';
+    box.setAttribute('role','status');box.setAttribute('aria-live','polite');
+    document.body.appendChild(box);
+  }
+  let el=box.querySelector(`[data-toast="${id}"]`);
+  if(!el){el=document.createElement('div');el.dataset.toast=id;box.appendChild(el);}
+  el.className='bn-toast'+(kind?' '+kind:'');
+  el.textContent=msg;
+  clearTimeout(el._t);
+  if(ms>0) el._t=setTimeout(()=>el.remove(),ms);
+}
+function hideToast(id='main'){
+  document.querySelector(`#bnToasts [data-toast="${id}"]`)?.remove();
+}
+
+// Tashqi havolani ochish: Telegram ichida tg.openLink (WebView ichida ochilmasin)
+function openExternal(url){
+  const u=safeUrl(url);
+  if(!u) return;
+  haptic('impact','light');
+  if(tg?.openLink){try{tg.openLink(u);return;}catch(_){}}
+  window.open(u,'_blank','noopener');
+}
+// data-ext-url atributli har qanday element bosilganda havola ochiladi (inline onclick o'rniga)
+document.addEventListener('click',e=>{
+  const el=e.target.closest?.('[data-ext-url]');
+  if(!el) return;
+  e.preventDefault();
+  openExternal(el.dataset.extUrl);
+});
 
 
 // ── HAPTIC ──
 function haptic(type='impact',style='light'){
-  if(!tg?.HapticFeedback) return;
+  if(!tg?.HapticFeedback||!tgSupports('6.1')) return;
   try{
     if(type==='impact') tg.HapticFeedback.impactOccurred(style);
     else if(type==='notify') tg.HapticFeedback.notificationOccurred(style);
@@ -53,17 +146,21 @@ function haptic(type='impact',style='light'){
 
 // ── MAIN / BACK BUTTON ──
 
+// tab — bo'lim nomi ('calc', 'portfolio', ...). Raqam berilsa (eski chaqiruvlar,
+// masalan togglePortForm dagi updateMainButton(4)) joriy ochiq bo'lim olinadi:
+// eski raqamlar DOM indeksiga mos emas edi va Portfelda tugma yo'qolardi.
 function updateMainButton(tab){
   if(!tg?.MainButton) return;
+  const name=typeof tab==='string'?tab:activeTab();
   try{
     const mb=tg.MainButton;
     if(STATE._mbHandler){mb.offClick(STATE._mbHandler);STATE._mbHandler=null;}
-    if(tab===2){
+    if(name==='calc'){
       mb.setParams({text:'📋 Natijani nusxalash',color:'#d4a843',text_color:'#000000'});
       mb.show();
       STATE._mbHandler=()=>{haptic('notify','success');copyResult();};
       mb.onClick(STATE._mbHandler);
-    }else if(tab===4){
+    }else if(name==='portfolio'){
       mb.setParams({text:'＋ Aktiv qo\'shish',color:'#d4a843',text_color:'#000000'});
       mb.show();
       STATE._mbHandler=()=>{haptic('impact','medium');togglePortForm();};
@@ -74,31 +171,84 @@ function updateMainButton(tab){
   }catch(e){}
 }
 
-let _uiBackFn=null;
-function _uiBack(){if(_uiBackFn)_uiBackFn();}
-function showBackButton(handler){
-  _uiBackFn=handler;
+// ── ORQAGA QAYTISH STEKI (F12) ──
+// Har bir ochilgan sheet/panel o'z yopish funksiyasini stekka qo'shadi.
+// Telegram BackButton va sarlavhadagi "‹" doim ENG YUQORIDAGINI yopadi; ichki sheet
+// yopilganda ota panel uchun tugma ko'rinib qoladi (oldin butunlay yashirinib qolardi).
+//   pushBack(closeFn, 'kalit')  — ochilganda
+//   popBack('kalit')            — yopilganda (kalitsiz: eng yuqorisi)
+//   clearBack()                 — tab almashganda
+const _backStack=[];
+let _tgBackBound=false;
+function _renderBackUI(){
+  const show=_backStack.length>0;
   const b=document.getElementById('uiBackBtn');
-  if(b) b.style.display='flex';
-  if(!tg?.BackButton) return;
+  if(b) b.style.display=show?'flex':'none';
+  if(!tg?.BackButton||!tgSupports('6.1')) return;
   try{
-    if(STATE._bbHandler){tg.BackButton.offClick(STATE._bbHandler);STATE._bbHandler=null;}
-    STATE._bbHandler=handler;
-    tg.BackButton.onClick(STATE._bbHandler);
-    tg.BackButton.show();
-  }catch(e){}
+    // Bitta dispatcher bir marta bog'lanadi — handlerlarni offClick/onClick bilan almashtirish shart emas
+    if(!_tgBackBound){tg.BackButton.onClick(_uiBack);_tgBackBound=true;}
+    if(show) tg.BackButton.show(); else tg.BackButton.hide();
+  }catch(_){}
+}
+function pushBack(handler,key=handler){
+  if(typeof handler!=='function') return;
+  const i=_backStack.findIndex(x=>x.key===key);
+  if(i>=0) _backStack.splice(i,1);
+  _backStack.push({key,fn:handler});
+  _renderBackUI();
+}
+function popBack(key){
+  if(key===undefined) _backStack.pop();
+  else{
+    const i=_backStack.findIndex(x=>x.key===key);
+    if(i>=0) _backStack.splice(i,1);
+  }
+  _renderBackUI();
+}
+function clearBack(){
+  _backStack.length=0;
+  _renderBackUI();
+}
+function _uiBack(){
+  const top=_backStack[_backStack.length-1];
+  if(!top) return;
+  try{top.fn();}catch(e){console.error(e);}
+  // Yopish funksiyasi o'zini stekdan olmagan bo'lsa ham, stek osilib qolmasin
+  if(_backStack[_backStack.length-1]===top){_backStack.pop();_renderBackUI();}
+}
+// Tab almashganda ochiq panel/sheetlar yopiladi (aks holda masalan "Kalkulyatorga yuborish"dan keyin
+// Banklar paneli ochiq qolib, stekda yozuvi bo'lmagani uchun BackButton yo'qolardi)
+function closeAllLayers(){
+  // Yuqoridan pastga; yopish funksiyasi boshqa yozuvni ham olib tashlagan bo'lsa — o'tkazib yuboriladi
+  for(const it of _backStack.slice().reverse()){
+    if(it.key==='tab'||!_backStack.includes(it)) continue;
+    try{it.fn();}catch(e){console.error(e);}
+  }
+  clearBack();
 }
 
-function hideBackButton(){
-  _uiBackFn=null;
-  const b=document.getElementById('uiBackBtn');
-  if(b) b.style.display='none';
-  if(!tg?.BackButton) return;
+// ── YOPISHNI TASDIQLASH — faqat saqlanmagan kiritish bo'lsa (F12) ──
+// Oldin har doim yoqilgan edi va ilovani har yopishda so'rab bezovta qilardi.
+// Kuzatiladigan formalar: id bo'yicha yoki data-dirty="kalit" atributli konteyner
+const _DIRTY_SEL='#portForm,#alertForm,#bcText,#bcMedia,[data-dirty]';
+const _dirtyForms=new Set();
+function setFormDirty(key,on){
+  if(on) _dirtyForms.add(key); else _dirtyForms.delete(key);
+  if(!tgSupports('6.2')) return;
   try{
-    if(STATE._bbHandler){tg.BackButton.offClick(STATE._bbHandler);STATE._bbHandler=null;}
-    tg.BackButton.hide();
-  }catch(e){}
+    if(_dirtyForms.size) tg.enableClosingConfirmation();
+    else tg.disableClosingConfirmation();
+  }catch(_){}
 }
+function _hostHasInput(host){
+  const els=host.matches('input,textarea')?[host]:[...host.querySelectorAll('input,textarea')];
+  return els.some(el=>String(el.value||'').trim()!=='');
+}
+document.addEventListener('input',e=>{
+  const host=e.target.closest?.(_DIRTY_SEL);
+  if(host) setFormDirty(host.dataset.dirty||host.id,_hostHasInput(host));
+},true);
 
 // ── STATE ──
 
@@ -150,7 +300,7 @@ const I18N={
     sub_desc:"Hár kúni 09:45 hám 18:00 de Oraylıq bank hám tiykarlı banklar kursleri jiberiledi.",
     soz_title:"Sazlamalar",soz_sub:"Interfeys tili, tema hám xabarlamalar",
     soz_premium:"Premium Tarifke Ótiw",soz_premium_sub:"Sheksiz funkciyalar hám sun'iy intellekt analizi",
-    soz_account:"Paydalanıwshı Есabı",soz_lang_lbl:"Interfeys tili",soz_theme_sec:"Interfeys kórinisi",
+    soz_account:"Paydalanıwshı Esabı",soz_lang_lbl:"Interfeys tili",soz_theme_sec:"Interfeys kórinisi",
     soz_theme:"Reń sxemasi",soz_notif:"Xabarlamalar",
     soz_daily:"Kúnlik kurs xabarı",soz_alerts:"Baǵa shegara eskertpeleri",
     soz_about:"Ilova haqqında maǵlıwmat",soz_channel:"Resmiy axborat kanali",soz_version:"Versiya",
@@ -199,47 +349,120 @@ function applyLang(){
   const lv=LANG_LABELS[STATE.LANG]||LANG_LABELS.uz;
   const lbl=document.getElementById('sozLangLbl');if(lbl)lbl.textContent=lv;
   const val=document.getElementById('sozLangVal');if(val)val.textContent=lv;
-}
-function setLang(l){
-  haptic('select');
-  STATE.LANG=l;localStorage.setItem('bn_lang',l);applyLang();
-  if(Object.keys(STATE.CBU).length)renderCBU();
-  if(Object.keys(STATE.CRYPTO).length)renderCrypto();
-  if(Object.keys(STATE.METALS).length)renderMetals();
-  if(Object.keys(STATE.BANK_RATES).length)renderBankTable();
-  // Grafik bo'sh xabari til bilan yangilansin
-  const cw=document.getElementById('chartWrap');
-  if(cw&&chartHistory.length<2)cw.innerHTML=`<div class="chart-empty">${tx('chart_empty')}</div>`;
-  updateChartSummary();
+  applyNavLabels();
 }
 
-// ── STATE.THEME ──
+// ── MAVZU (THEME) ──
+// STATE.THEME: 'light' | 'dark' | 'system'. Samarali mavzu qoidasi:
+//  - 'system' → Telegram ichida tg.colorScheme, brauzerda prefers-color-scheme;
+//  - foydalanuvchi o'zi tanlamagan (bn_theme_manual yo'q) va ilova Telegram ichida →
+//    Telegram mavzusiga ergashamiz (Mini App chatdagi rang bilan bir xil ochilsin);
+//  - aks holda saqlangan tanlov (standart: yorug').
 const THEME_LABELS={system:'Tizimli',light:'Yorqin',dark:'Qorong\'i'};
 const THEME_ICONS_SVG={
-  system:`<svg width="20" height="20" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round"><path d="M12 2v2M12 20v2M4.93 4.93l1.41 1.41M17.66 17.66l1.41 1.41M2 12h2M20 12h2M4.93 19.07l1.41-1.41M17.66 6.34l1.41-1.41"/><path d="M12 7a5 5 0 0 1 0 10V7z" fill="currentColor" stroke="none"/><circle cx="12" cy="12" r="5"/></svg>`,
-  light:`<svg width="20" height="20" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round"><circle cx="12" cy="12" r="5"/><path d="M12 2v2M12 20v2M4.93 4.93l1.41 1.41M17.66 17.66l1.41 1.41M2 12h2M20 12h2M4.93 19.07l1.41-1.41M17.66 6.34l1.41-1.41"/></svg>`,
-  dark:`<svg width="20" height="20" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round"><path d="M21 12.79A9 9 0 1 1 11.21 3 7 7 0 0 0 21 12.79z"/></svg>`
+  system:`<svg width="20" height="20" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" aria-hidden="true"><path d="M12 2v2M12 20v2M4.93 4.93l1.41 1.41M17.66 17.66l1.41 1.41M2 12h2M20 12h2M4.93 19.07l1.41-1.41M17.66 6.34l1.41-1.41"/><path d="M12 7a5 5 0 0 1 0 10V7z" fill="currentColor" stroke="none"/><circle cx="12" cy="12" r="5"/></svg>`,
+  light:`<svg width="20" height="20" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" aria-hidden="true"><circle cx="12" cy="12" r="5"/><path d="M12 2v2M12 20v2M4.93 4.93l1.41 1.41M17.66 17.66l1.41 1.41M2 12h2M20 12h2M4.93 19.07l1.41-1.41M17.66 6.34l1.41-1.41"/></svg>`,
+  dark:`<svg width="20" height="20" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><path d="M21 12.79A9 9 0 1 1 11.21 3 7 7 0 0 0 21 12.79z"/></svg>`
 };
-function getEffectiveTheme(){
-  if(STATE.THEME==='system')
-    return window.matchMedia('(prefers-color-scheme: dark)').matches?'dark':'light';
-  return STATE.THEME;
+// Fon ranglari style.css dagi --bg bilan bir xil (theme-color meta va Telegram sarlavhasi uchun)
+const THEME_BG={light:'#f4f6f9',dark:'#0a1628'};
+const _darkMQ=window.matchMedia?window.matchMedia('(prefers-color-scheme: dark)'):null;
+// telegram-web-app.js oddiy brauzerda ham yuklanadi (colorScheme doim 'light') —
+// shuning uchun haqiqatan Telegram ichidamizmi, alohida tekshiramiz.
+function _inTelegram(){return !!(tg&&(tg.initData||(tg.platform&&tg.platform!=='unknown')));}
+function _systemTheme(){
+  if(_inTelegram()&&(tg.colorScheme==='dark'||tg.colorScheme==='light')) return tg.colorScheme;
+  return _darkMQ&&_darkMQ.matches?'dark':'light';
 }
+// Foydalanuvchi ko'radigan rejim (sozlamalardagi radio va yorliq uchun)
+function _themeMode(){
+  if(STATE.THEME==='system') return 'system';
+  if(!localStorage.getItem('bn_theme_manual')&&_inTelegram()) return 'system';
+  return STATE.THEME==='dark'?'dark':'light';
+}
+function getEffectiveTheme(){
+  const mode=_themeMode();
+  return mode==='system'?_systemTheme():mode;
+}
+// CSS o'zgaruvchisining HAQIQIY qiymati — canvas 'var(--x)' ni tushunmaydi
+function cssVar(name,fallback=''){
+  try{return getComputedStyle(document.documentElement).getPropertyValue(name).trim()||fallback;}
+  catch(_){return fallback;}
+}
+// Chart.js uchun ranglar — joriy (samarali) mavzudan olinadi
+function chartColors(){
+  const dark=getEffectiveTheme()==='dark';
+  return {
+    dark,
+    grid:dark?'rgba(255,255,255,0.06)':'rgba(16,32,64,0.07)',
+    tick:cssVar('--text3',dark?'#8798ae':'#5b687c'),
+    text:cssVar('--text',dark?'#eef2f8':'#14223a'),
+    text2:cssVar('--text2',dark?'#aab6c9':'#4a5a72'),
+    tooltipBg:cssVar('--card2',dark?'#16294a':'#f3f5f9'),
+    border:dark?'rgba(255,255,255,0.14)':'#c3cdda',
+    up:cssVar('--green',dark?'#3fae6b':'#157347'),
+    down:cssVar('--red',dark?'#ee7680':'#b3261e'),
+    accent:dark?'#d4a843':'#0a4a8a',
+    accentFill:dark?'rgba(212,168,67,0.12)':'rgba(10,74,138,0.10)',
+  };
+}
+// Chart.js faqat grafik kerak bo'lganda yuklanadi — boshlang'ich sahifa tezroq ochiladi.
+let _chartLoad=null;
+function ensureChartJs(){
+  if(typeof Chart!=='undefined') return Promise.resolve(window.Chart);
+  if(_chartLoad) return _chartLoad;
+  _chartLoad=new Promise((resolve,reject)=>{
+    const script=document.createElement('script');
+    script.src='https://cdn.jsdelivr.net/npm/chart.js@4.4.4/dist/chart.umd.min.js';
+    script.async=true;
+    script.onload=()=>resolve(window.Chart);
+    script.onerror=()=>{_chartLoad=null;reject(new Error('Chart.js yuklanmadi'));};
+    document.head.appendChild(script);
+  });
+  return _chartLoad;
+}
+// Hex rangni shaffoflik bilan rgba ga (grafik to'ldirish uchun)
+function withAlpha(hex,a){
+  const m=/^#?([0-9a-f]{6})$/i.exec(String(hex).trim());
+  if(!m) return hex;
+  const n=parseInt(m[1],16);
+  return `rgba(${n>>16&255},${n>>8&255},${n&255},${a})`;
+}
+let _themeReady=false;
 function applyTheme(){
   const eff=getEffectiveTheme();
-  document.body.dataset.theme=eff;
-  document.getElementById('themeSvg').innerHTML=eff==='dark'
+  document.documentElement.dataset.theme=eff;
+  const svg=document.getElementById('themeSvg');
+  if(svg) svg.innerHTML=eff==='dark'
     ?'<path d="M17 12.5A7 7 0 0 1 7.5 3a7 7 0 1 0 9.5 9.5z"/>'
     :'<circle cx="10" cy="10" r="4"/><line x1="10" y1="1" x2="10" y2="3"/><line x1="10" y1="17" x2="10" y2="19"/><line x1="1" y1="10" x2="3" y2="10"/><line x1="17" y1="10" x2="19" y2="10"/><line x1="3.5" y1="3.5" x2="5" y2="5"/><line x1="15" y1="15" x2="16.5" y2="16.5"/><line x1="16.5" y1="3.5" x2="15" y2="5"/><line x1="5" y1="15" x2="3.5" y2="16.5"/>';
-  if(tg){try{tg.setHeaderColor(eff==='dark'?'#0a1628':'#f4f6f9');}catch(e){}try{tg.setBackgroundColor(eff==='dark'?'#0a1628':'#f4f6f9');}catch(e){}}
-  const lv=THEME_LABELS[STATE.THEME]||THEME_LABELS.dark;
+  document.getElementById('themeBtn')?.setAttribute('aria-label',eff==='dark'?'Yorug\' mavzuga o\'tish':'Qorong\'i mavzuga o\'tish');
+  // Brauzer/OS paneli rangi ham samarali mavzuga mos
+  document.querySelector('meta[name="theme-color"]')?.setAttribute('content',THEME_BG[eff]);
+  // Telegram sarlavha/fon ranglari (eski klientlarda qo'llab-quvvatlanmaydi — ogohlantirish chiqmasin)
+  if(_inTelegram()&&tg.isVersionAtLeast?.('6.1')){
+    try{tg.setHeaderColor(THEME_BG[eff]);}catch(e){}
+    try{tg.setBackgroundColor(THEME_BG[eff]);}catch(e){}
+  }
+  const mode=_themeMode();
+  const lv=THEME_LABELS[mode]||THEME_LABELS.light;
   const lbl=document.getElementById('sozThemeLbl');if(lbl)lbl.textContent=lv;
   const val=document.getElementById('sozThemeVal');if(val)val.textContent=lv;
-  const ico=document.getElementById('sozThemeIco');if(ico)ico.innerHTML=THEME_ICONS_SVG[STATE.THEME]||THEME_ICONS_SVG.dark;
+  const ico=document.getElementById('sozThemeIco');if(ico)ico.innerHTML=THEME_ICONS_SVG[mode]||THEME_ICONS_SVG.light;
+  // Canvas grafiklarda ranglar chizilganda "qotib" qoladi — mavzu almashganda qayta chizamiz
+  if(_themeReady) _redrawChartsForTheme();
+}
+function _redrawChartsForTheme(){
+  try{
+    if(typeof chartInst!=='undefined'&&chartInst&&typeof renderChart==='function') renderChart();
+    if(typeof _cdChartInst!=='undefined'&&_cdChartInst&&document.getElementById('curDetailPanel')?.classList.contains('open')) renderCdChart();
+    if(typeof _portChartInst!=='undefined'&&_portChartInst&&typeof renderPortfolio==='function') renderPortfolio();
+  }catch(e){console.error(e);}
 }
 function toggleTheme(){
   haptic('impact','medium');
-  STATE.THEME=STATE.THEME==='dark'?'light':'dark';
+  // Sarlavhadagi tugma ko'rinib turgan mavzuning teskarisiga o'tkazadi
+  STATE.THEME=getEffectiveTheme()==='dark'?'light':'dark';
   localStorage.setItem('bn_theme',STATE.THEME);
   localStorage.setItem('bn_theme_manual','1');
   applyTheme();
@@ -250,15 +473,19 @@ function openThemeSheet(){
   document.getElementById('themeSheetOverlay').classList.add('open');
   document.getElementById('themeSheet').classList.add('open');
   updateThemeRadios();
+  pushBack(closeThemeSheet,'themeSheet');
 }
 function closeThemeSheet(){
   document.getElementById('themeSheetOverlay').classList.remove('open');
   document.getElementById('themeSheet').classList.remove('open');
+  popBack('themeSheet');
 }
 function updateThemeRadios(){
+  const mode=_themeMode();
   ['system','light','dark'].forEach(t=>{
     const el=document.getElementById('trad-'+t);
-    if(el)el.classList.toggle('on',STATE.THEME===t);
+    if(el)el.classList.toggle('on',mode===t);
+    el?.closest('.theme-opt')?.setAttribute('aria-checked',String(mode===t));
   });
 }
 function setThemeOption(t){
@@ -272,6 +499,13 @@ function setThemeOption(t){
   setTimeout(closeThemeSheet,260);
 }
 applyTheme();
+_themeReady=true;
+// Tizim yoki Telegram mavzusi o'zgarsa — faqat "Tizimli" rejimda ergashamiz
+if(_darkMQ){
+  const onSys=()=>{if(_themeMode()==='system')applyTheme();};
+  if(_darkMQ.addEventListener) _darkMQ.addEventListener('change',onSys); else _darkMQ.addListener?.(onSys);
+}
+if(tg){try{tg.onEvent('themeChanged',()=>{if(_themeMode()==='system')applyTheme();});}catch(e){}}
 
 // ── CLOCK ──
 const clkEl=document.getElementById('clk');
@@ -280,31 +514,95 @@ if(clkEl){
   tickClk();setInterval(tickClk,1000);
 }
 
-// ── TABS ──
-const MKT_TABS=[0,1,3,4]; // Valyuta, Kripto, Portfel, Metallar
-function goTab(i){
+// ── TABS (bo'limlar) ──
+// Bo'limlar NOMI bo'yicha yo'naltiriladi: goTab('portfolio'). Oldin DOM indeksi ishlatilardi va
+// goTab(3) Portfelni, goTab(4) bo'sh sahifani ochardi — chalkashlik shundan edi.
+// Eski raqamli chaqiruvlar ham ishlaydi (TAB_BY_INDEX — .sec elementlarining DOM tartibi).
+const TAB_SECTIONS={home:'s0',crypto:'s1',calc:'s2',portfolio:'s4',metals:'s3',profile:'s5',ai:'s-ai',settings:'s-soz',premium:'s-prem'};
+const TAB_BY_INDEX=['home','crypto','calc','portfolio','metals','profile','ai','settings','premium'];
+// Mobil pastki menyuda o'z tugmasi yo'q bo'limlar: qaysi tugma yoritiladi va "orqaga" qayerga qaytaradi
+const TAB_PARENT={crypto:'home',portfolio:'home',metals:'home',premium:'settings'};
+let _activeTab='home';
+function activeTab(){return _activeTab;}
+function _tabName(t){
+  if(typeof t==='number') return TAB_BY_INDEX[t]||'home';
+  return TAB_SECTIONS[t]?t:'home';
+}
+function goTab(t){
+  const name=_tabName(t);
   haptic('select');
-  document.querySelectorAll('.sec').forEach((s,j)=>s.classList.toggle('on',j===i));
-  document.querySelectorAll('.tab').forEach((t,j)=>t.classList.toggle('on',j===i));
-  // Bottom nav highlight — .nb va .nb-center ikkalasi ham
-  document.querySelectorAll('.nb,.nb-center').forEach(n=>{
-    const t=parseInt(n.dataset.tab??'-1');
-    const isValy=t===0&&MKT_TABS.includes(i);
-    n.classList.toggle('on',t===i||isValy);
+  // Metallar va Kripto alohida to'liq ekranli panelda (bosh sahifa plitkalari ham shularni ochadi) —
+  // #s3/#s1 bo'limlariga o'tmaymiz, joriy bo'lim ustida panel ochiladi
+  if(name==='metals'){openMetalsPanel();return;}
+  if(name==='crypto'){openCryptoPanel();return;}
+  // Ochiq panel/sheetlar yopiladi — yangi bo'lim ustida osilib qolmasin
+  closeAllLayers();
+  const secId=TAB_SECTIONS[name];
+  document.querySelectorAll('.sec').forEach(s=>s.classList.toggle('on',s.id===secId));
+  // Yoritish: shu bo'limning ko'rinib turgan tugmasi bo'lsa — o'zi, aks holda ota bo'lim tugmasi
+  const navBtns=[...document.querySelectorAll('.nb,.nb-center')];
+  const hasOwn=navBtns.some(b=>b.dataset.nav===name&&b.offsetParent!==null);
+  const target=hasOwn?name:(TAB_PARENT[name]||name);
+  navBtns.forEach(b=>{
+    const on=b.dataset.nav===target;
+    b.classList.toggle('on',on);
+    if(on) b.setAttribute('aria-current','page'); else b.removeAttribute('aria-current');
   });
+  _activeTab=name;
+  window.scrollTo({top:0,behavior:'auto'});
 
-  hideBackButton();
-  updateMainButton(i);
-  if(i===1){ if(Object.keys(STATE.CRYPTO).length) renderCrypto(); else loadCrypto(); }
-  if(i===2) doCalc();
-  if(i===3) renderPortfolio();
-  if(i===5) renderProfileTab();
-  if(i===6){
+  // Orqaga-stek yuqorida tozalandi; menyuda tugmasi yo'q bo'limdan ota bo'limga qaytiladi
+  if(target!==name) pushBack(()=>goTab(target),'tab');
+  updateMainButton(name);
+  if(name==='calc') doCalc();
+  if(name==='portfolio') renderPortfolio();
+  if(name==='profile') renderProfileTab();
+  if(name==='ai'){
     // Data tayyor bo'lsa tahlil, yo'qsa avval yuklanadi (renderAITahlil ichida)
     setTimeout(()=>renderAITahlil(),100);
   }
-  if(i===7) renderSozlamalar();
+  if(name==='settings') renderSozlamalar();
 }
+
+// Pastki menyu yorliqlari — QISQA matn (applyLang uzun sarlavhalarni qo'ymasin, 360px ga sig'sin)
+const NAV_LABELS={
+  uz:    {home:'Kurslar',crypto:'Kripto',metals:'Metallar',ai:'AI Tahlil',calc:'Hisob',calc_long:'Kalkulyator',portfolio:'Portfel',settings:'Sozlamalar',profile:'Profil'},
+  uz_cyr:{home:'Курслар',crypto:'Крипто',metals:'Металлар',ai:'AI Таҳлил',calc:'Ҳисоб',calc_long:'Калкулятор',portfolio:'Портфел',settings:'Созламалар',profile:'Профил'},
+  qqp:   {home:'Kursler',crypto:'Kripto',metals:'Metallar',ai:'AI Analiz',calc:'Esap',calc_long:'Kalkulyator',portfolio:'Portfel',settings:'Sazlamalar',profile:'Profil'},
+  ru:    {home:'Курсы',crypto:'Крипто',metals:'Металлы',ai:'AI Анализ',calc:'Расчёт',calc_long:'Калькулятор',portfolio:'Портфель',settings:'Настройки',profile:'Профиль'},
+  en:    {home:'Rates',crypto:'Crypto',metals:'Metals',ai:'AI',calc:'Calc',calc_long:'Calculator',portfolio:'Portfolio',settings:'Settings',profile:'Profile'},
+};
+function applyNavLabels(){
+  const L=NAV_LABELS[STATE.LANG]||NAV_LABELS.uz;
+  document.querySelectorAll('[data-nav-i]').forEach(e=>{const k=e.dataset.navI;if(L[k])e.textContent=L[k];});
+}
+
+// ── KLAVIATURA VA EKRAN O'QIGICH ──
+// onclick'li div/span'lar (statik va keyin innerHTML bilan qo'shilganlari) tugmadek ishlasin:
+// role="button" + tabindex="0", Enter/Space bosilganda click. Overlay fonlar bundan mustasno.
+const _NATIVE_CTRL='button,a,input,select,textarea,label,summary';
+function _markClickable(el){
+  if(el.matches(_NATIVE_CTRL)||/overlay/i.test(el.className||'')) return;
+  if(!el.hasAttribute('role')) el.setAttribute('role','button');
+  if(!el.hasAttribute('tabindex')) el.tabIndex=0;
+}
+function enhanceClickables(root){
+  if(!root||root.nodeType!==1) return;
+  if(root.hasAttribute('onclick')) _markClickable(root);
+  root.querySelectorAll('[onclick]').forEach(_markClickable);
+}
+document.addEventListener('keydown',e=>{
+  if(e.key!=='Enter'&&e.key!==' ') return;
+  const el=e.target;
+  // role="link" (P2P/xarita qatorlari) ham — ular data-ext-url click orqali ochiladi
+  if(!(el instanceof HTMLElement)||!/^(button|radio|tab|link)$/.test(el.getAttribute('role')||'')||el.matches(_NATIVE_CTRL)) return;
+  e.preventDefault();
+  el.click();
+});
+enhanceClickables(document.body);
+new MutationObserver(muts=>{
+  for(const m of muts) m.addedNodes.forEach(enhanceClickables);
+}).observe(document.body,{childList:true,subtree:true});
 
 // ── DATA REFS ──
 const FL={USD:'us',EUR:'eu',RUB:'ru',GBP:'gb',CNY:'cn',KZT:'kz',TRY:'tr',JPY:'jp',CHF:'ch',UZS:'uz'};
@@ -329,8 +627,9 @@ const MLOGO={
   XPT:`<svg viewBox="0 0 40 40" xmlns="http://www.w3.org/2000/svg"><defs><radialGradient id="pt" cx="35%" cy="30%"><stop stop-color="#d8eaf8"/><stop offset="1" stop-color="#506070"/></radialGradient></defs><circle cx="20" cy="20" r="20" fill="url(#pt)"/><text x="20" y="25" text-anchor="middle" font-size="14" font-weight="bold" fill="#102030" font-family="serif">Pt</text></svg>`,
   XPD:`<svg viewBox="0 0 40 40" xmlns="http://www.w3.org/2000/svg"><defs><radialGradient id="pd" cx="35%" cy="30%"><stop stop-color="#ead8ea"/><stop offset="1" stop-color="#705870"/></radialGradient></defs><circle cx="20" cy="20" r="20" fill="url(#pd)"/><text x="20" y="25" text-anchor="middle" font-size="14" font-weight="bold" fill="#301030" font-family="serif">Pd</text></svg>`,
 };
-const CID={bitcoin:'BTC',ethereum:'ETH','the-open-network':'TON',binancecoin:'BNB',solana:'SOL',tether:'USDT'};
-const MID={'pax-gold':'XAU','silver':'XAG','platinum':'XPT','palladium':'XPD'};
+// Binance zaxira manbasi uchun: belgi → CoinGecko id va nom (detal grafigi CoinGecko id talab qiladi)
+const CG_IDS={BTC:['bitcoin','Bitcoin'],ETH:['ethereum','Ethereum'],BNB:['binancecoin','BNB'],SOL:['solana','Solana'],
+  TON:['the-open-network','Toncoin'],XRP:['ripple','XRP'],ADA:['cardano','Cardano'],DOGE:['dogecoin','Dogecoin'],USDT:['tether','Tether']};
 const MDATA={XAU:{cls:'g'},XAG:{cls:'s'},XPT:{cls:'p'},XPD:{cls:'pd'}};
 const MNAME={
   uz:{XAU:'Oltin',XAG:'Kumush',XPT:'Platina',XPD:'Palladiy'},
@@ -339,164 +638,70 @@ const MNAME={
 };
 
 
+// ── RAQAM FORMATI — butun ilova uchun YAGONA oila (fmtFull / fmt / fmtBig) ──
+// Asosi CalcCore.formatNumber (frontend/tests da testlangan): minglar tor bo'shliq U+202F,
+// kasr doim nuqta — "12 023.61". toLocaleString('uz-UZ') ishlatilmaydi: Chrome uni "12,023.61",
+// boshqa brauzerlar "12 023,61" qilib chiqarardi. Kasr nuqtasi toFixed() foizlari bilan ham bir xil.
+function fmtFull(v,d=0){return CalcCore.formatNumber(v,d);}
+// Qisqartirilgan: 1.25M / 3.40B (katta summalar uchun)
 function fmt(v,d=0){
-  if(v===null||v===undefined)return'—';
-  if(v>=1e9)return(v/1e9).toFixed(2)+'B';
-  if(v>=1e6)return(v/1e6).toFixed(2)+'M';
-  return v.toLocaleString('uz-UZ',{minimumFractionDigits:d,maximumFractionDigits:d});
-}
-function fmtFull(v,d=0){
-  if(v===null||v===undefined)return'—';
-  return v.toLocaleString('uz-UZ',{minimumFractionDigits:d,maximumFractionDigits:d});
+  if(v===null||v===undefined||v==='') return '—';
+  const n=Number(v);
+  if(n>=1e9) return (n/1e9).toFixed(2)+'B';
+  if(n>=1e6) return (n/1e6).toFixed(2)+'M';
+  return fmtFull(n,d);
 }
 function fmtBig(v){
-  if(!v&&v!==0)return'—';
-  if(v>=1e12)return'$'+(v/1e12).toFixed(2)+'T';
-  if(v>=1e9)return'$'+(v/1e9).toFixed(2)+'B';
-  if(v>=1e6)return'$'+(v/1e6).toFixed(2)+'M';
-  return'$'+v.toLocaleString();
+  if(!v&&v!==0) return '—';
+  const n=Number(v);
+  if(n>=1e12) return '$'+(n/1e12).toFixed(2)+'T';
+  if(n>=1e9) return '$'+(n/1e9).toFixed(2)+'B';
+  if(n>=1e6) return '$'+(n/1e6).toFixed(2)+'M';
+  return '$'+fmtFull(n,0);
 }
 const cl=v=>v>0?'up':v<0?'dn':'nt';
 const ar=v=>v>0?'▲':v<0?'▼':'—';
 const cname=c=>(NM[STATE.LANG]||NM.uz)[c]||c;
 const mname=s=>(MNAME[STATE.LANG]||MNAME.uz)[s]||s;
 
-// ── API ──
-const BANKS_URL = 'https://raw.githubusercontent.com/sherzodbekhome/bankNews-app/main/backend/banks_data.json';
+// Joriy USD kursi — UZS qiymatlar har doim render paytida shu orqali hisoblanadi
+// (oldin kripto/metall yuklangan paytdagi 12500 zaxira kursi "muzlab" qolardi).
+const usdRate=()=>STATE.CBU.USD?.rate||STATE.USD_UZS;
 
+// Sana/vaqtni qisqa ko'rsatish: bugun bo'lsa "14:30", aks holda "16.11, 14:30"
+function _fmtStamp(ts){
+  const d=new Date(ts);
+  if(isNaN(d)) return '';
+  const hm=d.toLocaleTimeString('uz-UZ',{hour:'2-digit',minute:'2-digit'});
+  if(d.toDateString()===new Date().toDateString()) return hm;
+  return `${String(d.getDate()).padStart(2,'0')}.${String(d.getMonth()+1).padStart(2,'0')}, ${hm}`;
+}
 
-// bank.uz HTML ni brauzerda parse qilish (fetch_banks.py dagi Python logikasi JS da)
-function parseBankUzHTML(html){
-  const doc=new DOMParser().parseFromString(html,'text/html');
-  const result={};
-  for(const [cid,cur] of [['best_USD','USD'],['best_RUB','RUB'],['best_EUR','EUR']]){
-    const sec=doc.getElementById(cid);
-    if(!sec) continue;
-    const extract=side=>{
-      const res={};
-      if(!side) return res;
-      for(const block of side.querySelectorAll('.bc-inner-block-left-texts')){
-        const name=block.querySelector('.medium-text')?.textContent?.trim();
-        const raw=block.querySelector('.green-date')?.textContent?.trim()||'';
-        const m=raw.match(/(\d[\d\s]{0,8})(?:[.,]\d+)?\s*so/i);
-        if(!m||!name) continue;
-        const v=parseInt(m[1].replace(/\s/g,''));
-        if(v>=50&&v<=500000) res[name]=v;
-      }
-      return res;
-    };
-    const buys=extract(sec.querySelector('.bc-inner-blocks-left'));
-    const sells=extract(sec.querySelector('.bc-inner-blocks-right'));
-    const names=new Set([...Object.keys(buys),...Object.keys(sells)]);
-    const banks=[];
-    for(const name of names){
-      const buy=buys[name]||0,sell=sells[name]||0;
-      if(buy||sell) banks.push({name,buy,sell,spread:(buy&&sell)?sell-buy:0});
-    }
-    if(banks.length) result[cur]=banks.sort((a,b)=>b.buy-a.buy);
-  }
-  return Object.keys(result).length>=2?result:null;
+// Metallar banks_data.json dagi `metals` dan (CONTRACT §1): {XAU:{usd,change},...}.
+// USD kursi yangilanganda UZS ga bog'liq ochiq ko'rinishlarni qayta chizish
+function _rerenderRateDependents(){
+  if(document.getElementById('cryptoPanel')?.classList.contains('open')&&Object.keys(STATE.CRYPTO).length) renderCrypto();
+  if(document.getElementById('metalsPanel')?.classList.contains('open')) renderMetals();
+  if(document.getElementById('cryptoPanel')?.classList.contains('open')&&(P2P.buy?.length||P2P.sell?.length)) renderP2P();
+}
+
+// Oflayn/eskirgan ma'lumot belgisi (F17): kesh ko'rsatilayotganini va qachongi ekanini aytadi
+function _setStaleBadge(stale){
+  if(!stale){hideToast('stale');return;}
+  const ts=STATE.FETCHED_AT||STATE.CACHE_TS;
+  if(!ts&&!Object.keys(STATE.CBU).length) return;
+  showToast(`Oflayn rejim · oxirgi yangilanish: ${ts?_fmtStamp(ts):'noma\'lum'}`,{id:'stale',ms:0,kind:'warn'});
 }
 
 
-// Bank kurslarini yuklash: 3 qavatli tizim (grafik ham shu yerda — bitta fetch)
-async function loadBankRates(){
-  // 1. GitHub raw (GitHub Actions har soat yangilaydi — eng ishonchli)
-  try{
-    const ac=new AbortController(),tid=setTimeout(()=>ac.abort(),5000);
-    const r=await fetch(BANKS_URL,{cache:'no-cache',signal:ac.signal});
-    clearTimeout(tid);
-    if(r.ok){
-      const d=await r.json();
-      if(d.ok&&d.data&&Object.keys(d.data).length){
-        STATE.BANK_RATES=d.data;
-        // Grafik tarixi ham shu JSON dan — ikkinchi fetch kerak emas
-        chartHistory=d.history||[];
-        if(d.updated){
-          const t=new Date(d.updated);
-          const ts=t.toLocaleTimeString('uz-UZ',{hour:'2-digit',minute:'2-digit'})+' yangilandi';
-          const upd=document.getElementById('bankListUpdated');
-          if(upd) upd.textContent=ts;
-        }
-        renderChartFromHistory();
-        // Sparkline lar yangi history bilan yangilansin
-        if(Object.keys(STATE.CBU).length) renderCBU();
-        return;
-      }
-    }
-  }catch(_){}
-
-  // 2. bank.uz to'g'ridan — CORS proxy orqali (fayl yo'q bo'lganda real vaqt ma'lumoti)
-  try{
-    const ac=new AbortController();
-    const tid=setTimeout(()=>ac.abort(),7000);
-    const r=await fetch(
-      'https://corsproxy.io/?url='+encodeURIComponent('https://bank.uz/uz/currency'),
-      {cache:'no-cache',signal:ac.signal}
-    );
-    clearTimeout(tid);
-    if(r.ok){
-      const html=await r.text();
-      const data=parseBankUzHTML(html);
-      if(data){
-        STATE.BANK_RATES=data;
-        return;
-      }
-    }
-  }catch(_){}
-
-  // Ikki manba ham ishlamadi
-}
-
-// ── STATE.CBU ──
-async function loadCBU(){
-  // 1. STATE.CBU ni alohida try-catch — muvaffaqiyatsiz bo'lsa ham bank kurslari yuklansin
-  try{
-    let rates={};
-    const ac=new AbortController(),tid=setTimeout(()=>ac.abort(),5000);
-    const r=await fetch('https://cbu.uz/uz/arkhiv-kursov-valyut/json/',{signal:ac.signal});
-    clearTimeout(tid);
-    const d=await r.json();
-    ['USD','EUR','RUB','GBP','CNY','KZT','TRY','JPY','CHF'].forEach(c=>{
-      const f=d.find(x=>x.Ccy===c);
-      if(f){
-        const rate=+f.Rate, diff=+(f.Diff||0);
-        const diff_pct=rate>0?Math.round((diff/rate)*10000)/100:0;
-        rates[c]={rate,diff,diff_pct};
-      }
-    });
-    STATE.CBU=rates;
-    if(STATE.CBU.USD){
-      STATE.USD_UZS=STATE.CBU.USD.rate;
-      // Metallar parallel yuklangan bo'lsa — UZS ni qayta hisoblash
-      Object.keys(STATE.METALS).forEach(s=>{
-        if(STATE.METALS[s]){STATE.METALS[s].uzs=STATE.METALS[s].usd*STATE.USD_UZS;STATE.METALS[s].gram=(STATE.METALS[s].usd/31.1035);}
-      });
-      if(Object.keys(STATE.METALS).length) renderMetalsGrid();
-      // Kripto parallel yuklangan bo'lsa — UZS ni qayta hisoblash (Fix #2)
-      Object.keys(STATE.CRYPTO).forEach(s=>{if(STATE.CRYPTO[s]) STATE.CRYPTO[s].uzs=STATE.CRYPTO[s].usd*STATE.USD_UZS;});
-      if(Object.keys(STATE.CRYPTO).length) renderCrypto();
-    }
-  }catch(_){
-    // STATE.CBU muvaffaqiyatsiz — bank kurslari va grafik baribir yuklanadi
-  }
-  // 2. Bank kurslari har doim yuklanadi — STATE.CBU muvaffaqiyatidan qat'i nazar (Fix #1)
-  await loadBankRates();
-  if(Object.keys(STATE.CBU).length){
-    renderCBU();
-  }else{
-    document.getElementById('v-load').style.display='none';
-    document.getElementById('v-body').style.display='block';
-    document.getElementById('cbuList').innerHTML=`<div class="ltxt" style="padding:12px 15px">⚠️ Markaziy bank ma'lumotlari yuklanmadi</div>`;
-    renderBankTable();
-  }
-}
-
-
-function _sparklineSVG(cur,fullWidth=false){
+// Mini grafik (sparkline) — oxirgi 7 kun.
+// opts.onDark: to'q navy hero kartada ochroq yashil/qizil (yorug' mavzudagi --green navy ustida ko'rinmaydi)
+// opts.width: piksel kenglik. Gradient id lari noyob — bir valyuta ikki joyda chizilsa ham to'qnashmaydi.
+let _spkSeq=0;
+function _sparklineSVG(cur,fullWidth=false,opts={}){
   const VW=100,VH=fullWidth?28:26,pad=2;
   const pts=chartHistory.filter(h=>h[cur]!=null).map(h=>h[cur]).slice(-7);
-  if(pts.length<3) return fullWidth?'':`<div style="width:60px"></div>`;
+  if(pts.length<3) return '';
   const mn=Math.min(...pts),mx=Math.max(...pts);
   const range=mx-mn||1;
   const coords=pts.map((v,i)=>{
@@ -504,81 +709,120 @@ function _sparklineSVG(cur,fullWidth=false){
     const y=VH-pad-((v-mn)/range)*(VH-pad*2);
     return`${x.toFixed(1)},${y.toFixed(1)}`;
   }).join(' ');
+  // Rang konventsiyasi butun ilovada bir xil: kurs o'sdi — yashil, tushdi — qizil
   const isUp=pts[pts.length-1]>=pts[0];
-  const col=isUp?'var(--green)':'var(--red)';
+  const col=opts.onDark?(isUp?'var(--hero-up)':'var(--hero-dn)'):(isUp?'var(--green)':'var(--red)');
   const last=coords.split(' ').pop().split(',');
   const lx=parseFloat(last[0]),ly=parseFloat(last[1]);
-
-  if(fullWidth){
-    return`<svg width="100%" height="${VH}" viewBox="0 0 ${VW} ${VH}" preserveAspectRatio="none" style="display:block;overflow:visible">
-      <defs><linearGradient id="spkf${cur}" x1="0" y1="0" x2="0" y2="1">
-        <stop offset="0%" stop-color="${col}" stop-opacity=".3"/>
-        <stop offset="100%" stop-color="${col}" stop-opacity="0"/>
-      </linearGradient></defs>
-      <polygon points="${coords} ${(VW-pad).toFixed(1)},${VH} ${pad},${VH}" fill="url(#spkf${cur})"/>
-      <polyline points="${coords}" fill="none" stroke="${col}" stroke-width="2" stroke-linecap="round" stroke-linejoin="round"/>
-    </svg>`;
-  }
-  return`<svg width="60" height="${VH}" viewBox="0 0 ${VW} ${VH}" preserveAspectRatio="none" style="flex-shrink:0;overflow:visible">
-    <defs><linearGradient id="spk${cur}" x1="0" y1="0" x2="0" y2="1">
-      <stop offset="0%" stop-color="${col}" stop-opacity=".25"/>
-      <stop offset="100%" stop-color="${col}" stop-opacity="0"/>
+  const gid=`spk${++_spkSeq}`;
+  const w=fullWidth?'100%':(opts.width||60);
+  return`<svg width="${w}" height="${VH}" viewBox="0 0 ${VW} ${VH}" preserveAspectRatio="none" style="display:block;overflow:visible" aria-hidden="true" focusable="false">
+    <defs><linearGradient id="${gid}" x1="0" y1="0" x2="0" y2="1">
+      <stop offset="0%" style="stop-color:${col};stop-opacity:.28"/>
+      <stop offset="100%" style="stop-color:${col};stop-opacity:0"/>
     </linearGradient></defs>
-    <polygon points="${coords} ${(VW-pad).toFixed(1)},${VH} ${pad},${VH}" fill="url(#spk${cur})"/>
-    <polyline points="${coords}" fill="none" stroke="${col}" stroke-width="2.2" stroke-linecap="round" stroke-linejoin="round"/>
-    <circle cx="${lx.toFixed(1)}" cy="${ly.toFixed(1)}" r="2.2" fill="${col}" opacity=".9"/>
+    <polygon points="${coords} ${(VW-pad).toFixed(1)},${VH} ${pad},${VH}" fill="url(#${gid})"/>
+    <polyline points="${coords}" fill="none" style="stroke:${col}" stroke-width="2.2" stroke-linecap="round" stroke-linejoin="round" vector-effect="non-scaling-stroke"/>
+    ${fullWidth?'':`<circle cx="${lx.toFixed(1)}" cy="${ly.toFixed(1)}" r="2.2" style="fill:${col}"/>`}
   </svg>`;
+}
+
+// Kurs o'zgarishi: ▲/▼ strelka + rang (faqat rangga tayanmaslik uchun strelka ham bor)
+function _cbuChange(i){
+  const d=+i.diff||0;
+  const cls=d>0?'up':d<0?'dn':'nt';
+  const pct=i.diff_pct!=null?+i.diff_pct:(i.rate?d/i.rate*100:0);
+  const arrow=d>0?'▲':d<0?'▼':'';
+  const txt=d?`${arrow} ${fmtFull(Math.abs(d),2)}`:'o\'zgarishsiz';
+  const pctTxt=d?` (${d>0?'+':'−'}${Math.abs(pct).toFixed(2)}%)`:'';
+  const sr=d>0?'oshdi':d<0?'pasaydi':'o\'zgarmadi';
+  return {cls,txt,pctTxt,sr};
+}
+// Kurs kasr qismi: CBU 2 xonali beradi; 10 dan kichik kurslar uchun 4 xona
+const _rateDec=r=>r<10?4:2;
+
+// "Yangilangan HH:MM" — banks_data.json `updated` vaqti (yo'q bo'lsa oxirgi muvaffaqiyatli yuklash)
+function _renderDataStamp(){
+  const el=document.getElementById('cbuUpdated');
+  if(!el) return;
+  const ts=STATE.DATA_UPDATED||STATE.FETCHED_AT||STATE.CACHE_TS;
+  if(!ts){el.textContent='';return;}
+  const d=new Date(ts);
+  if(isNaN(d)){el.textContent='';return;}
+  const label=typeof _fmtStamp==='function'?_fmtStamp(ts)
+    :d.toLocaleTimeString('uz-UZ',{hour:'2-digit',minute:'2-digit'});
+  el.textContent=`Yangilangan ${label}`;
+  // 12 soatdan eski bo'lsa nuqta oltin rangda — ma'lumot eskirganini bildiradi
+  el.classList.toggle('stale',Date.now()-d.getTime()>12*3600e3);
+  el.title=d.toLocaleString('uz-UZ');
+}
+
+// Banklar soni — "24 ta bank" qotib qolmasin, ma'lumotdan hisoblanadi
+function _bankCount(){
+  const names=new Set();
+  Object.values(STATE.BANK_RATES||{}).forEach(arr=>Array.isArray(arr)&&arr.forEach(b=>b?.name&&names.add(b.name)));
+  return names.size;
 }
 
 function renderCBU(){
   document.getElementById('v-load').style.display='none';
   document.getElementById('v-body').style.display='block';
 
-  const all=Object.entries(STATE.CBU);
+  // Faqat 3 harfli kodlar (tashqi manbadan kelgan kalitlar HTML/onclick ga tushmasin)
+  const all=Object.entries(STATE.CBU).filter(([c,i])=>/^[A-Z]{3}$/.test(c)&&i&&+i.rate>0);
+  const HERO=['USD','EUR','RUB'];
 
-  // ── Hero scroll kartalar ──────────────────────────────────
-  const HERO_COLORS={USD:'blue',EUR:'',RUB:'orange',BTC:'orange'};
-  const heroCards=['USD','EUR','RUB'].map(c=>{
-    const i=STATE.CBU[c]; if(!i) return '';
-    const diff2=i.diff||0;
-    const cl=diff2>0?'up':diff2<0?'dn':'nt';
-    const diffTxt=diff2!==0?`${diff2>0?'▲':'▼'} ${Math.abs(diff2).toFixed(0)} so'm`:'—';
-    return`<div class="hero-card ${HERO_COLORS[c]||''}" onclick="openCurDetail('${c}')">
-      <div class="hero-card-label">${cname(c)} · CBU</div>
-      <div class="hero-card-val">${fmtFull(i.rate,0)}</div>
-      <div class="hero-card-sub">1 ${c} = ... so'm</div>
-      <div class="hero-card-change ${cl}">${diffTxt}</div>
+  // ── Asosiy kartalar: USD katta, EUR/RUB ixcham ──
+  const heroCards=HERO.map((c,idx)=>{
+    const i=STATE.CBU[c]; if(!i||!(+i.rate>0)) return '';
+    const ch=_cbuChange(i);
+    const val=fmtFull(+i.rate,_rateDec(+i.rate));
+    const spk=idx===0?_sparklineSVG(c,false,{onDark:true,width:96}):'';
+    return`<div class="hc" role="button" tabindex="0" onclick="openCurDetail('${c}')"
+        aria-label="${attr(`${cname(c)}: ${val} so'm, kecha bilan solishtirganda ${ch.sr}`)}">
+      <div class="hc-top">
+        <span class="hc-flag">${_flagImg(c,22,22)}</span>
+        <span class="hc-name">${esc(cname(c))}</span>
+        <span class="hc-code">${c}</span>
+      </div>
+      <div class="hc-val">${val}<span class="hc-unit">so'm</span></div>
+      <div class="hc-foot">
+        <span class="hc-chg ${ch.cls}">${ch.txt}${idx===0?ch.pctTxt:''}</span>
+        ${spk?`<span class="hc-spk">${spk}</span>`:''}
+      </div>
     </div>`;
   }).join('');
 
-  // ── Domo uslubi ro'yxat ────────────────────────────────────
-  function cbuRow([c,i]){
-    const diff2=i.diff||0;
-    const cl=diff2>0?'up':diff2<0?'dn':'nt';
-    const diffTxt=diff2!==0?`${diff2>0?'+':'-'}${Math.abs(diff2).toFixed(2)}`:'—';
+  // ── Boshqa valyutalar ro'yxati ──
+  const rowsData=all.filter(([c])=>!HERO.includes(c));
+  const rows=rowsData.map(([c,i])=>{
+    const ch=_cbuChange(i);
+    const val=fmtFull(+i.rate,_rateDec(+i.rate));
     const spk=_sparklineSVG(c,false);
-    return`<div class="cbu-item" onclick="openCurDetail('${c}')">
+    return`<div class="cbu-item" role="button" tabindex="0" onclick="openCurDetail('${c}')"
+        aria-label="${attr(`${cname(c)} (${c}): ${val} so'm, ${ch.sr}`)}">
       <div class="cbu-flag">${_flagImg(c,36,36)}</div>
       <div class="cbu-name">
         <div class="cbu-name-code">${c}</div>
-        <div class="cbu-name-full">${cname(c)}</div>
+        <div class="cbu-name-full">${esc(cname(c))}</div>
       </div>
-      ${spk?`<div style="width:60px;flex-shrink:0">${spk}</div>`:''}
+      ${spk?`<div class="cbu-spk">${spk}</div>`:''}
       <div class="cbu-right">
-        <div class="cbu-rate">${fmtFull(i.rate,i.rate<10?4:i.rate<1000?2:0)}</div>
-        <div class="cbu-diff ${cl}">${diffTxt} so'm</div>
+        <div class="cbu-rate">${val}</div>
+        <div class="cbu-diff ${ch.cls}">${ch.txt}</div>
       </div>
     </div>`;
-  }
+  }).join('');
 
-  const usdEntry=all.find(([c])=>c==='USD');
-  const rest=all.filter(([c])=>c!=='USD');
-  const rows=[...(usdEntry?[usdEntry]:[]),...rest].map(cbuRow).join('');
+  document.getElementById('cbuHero').innerHTML=heroCards;
+  document.getElementById('cbuList').innerHTML=rows?
+    `<div class="cbu-list-section"><h2 class="cbu-list-title">Boshqa valyutalar · CBU</h2>`+
+    `<div class="cbu-list">${rows}</div></div>`:'';
 
-  document.getElementById('cbuList').innerHTML=
-    `<div class="hero-scroll">${heroCards}</div>`+
-    `<div class="cbu-list-section"><div class="cbu-list-title">CBU Rasmiy Kurslar</div>`+
-    `<div style="border-radius:var(--r);overflow:hidden;margin-bottom:12px">${rows}</div></div>`;
+  _renderDataStamp();
+  const n=_bankCount();
+  const bc=document.getElementById('bankCount');
+  if(bc) bc.textContent=n?String(n):'';
 
   renderBankTable();
   saveCache();
@@ -606,24 +850,31 @@ function setBankSort(dir){
 }
 
 function renderHeroCard(){
-  const usdRows=STATE.BANK_RATES['USD']||[];
-  if(!usdRows.length) return;
-  const sorted=[...usdRows].sort((a,b)=>b.buy-a.buy);
-  const topBuy=sorted[0];
-  const topSell=[...usdRows].sort((a,b)=>a.sell-b.sell)[0];
+  // 0 qiymatli (kurs e'lon qilmagan) banklar "eng arzon sotish" bo'lib qolmasin
+  const usdRows=(STATE.BANK_RATES['USD']||[]).filter(b=>b&&(+b.buy>0||+b.sell>0));
   const bv=document.getElementById('heroBuyVal');
   const bk=document.getElementById('heroBuyBank');
   const sv=document.getElementById('heroSellVal');
   const sk=document.getElementById('heroSellBank');
   const df=document.getElementById('heroDiff');
-  if(bv) bv.textContent=fmtFull(topBuy.buy,0);
-  if(bk) bk.textContent=topBuy.name;
-  if(sv) sv.textContent=fmtFull(topSell.sell,0);
-  if(sk) sk.textContent=topSell.name;
-  if(df&&STATE.CBU.USD){
-    const diff=topBuy.buy-STATE.CBU.USD.rate;
-    const sign=diff>=0?'+':'';
-    df.innerHTML=`CBU kursi: <span>${fmtFull(STATE.CBU.USD.rate,0)} so'm</span> · Ustama: <span style="color:${diff>=0?'var(--green)':'var(--red)'}">${sign}${fmtFull(diff,0)}</span>`;
+  const cnt=document.getElementById('heroBankCount');
+  if(cnt){const n=_bankCount();cnt.textContent=n?`${n} ta bank`:'';}
+  if(!usdRows.length) return;
+  const buys=usdRows.filter(b=>+b.buy>0), sells=usdRows.filter(b=>+b.sell>0);
+  const topBuy=buys.reduce((a,b)=>+b.buy>+a.buy?b:a,buys[0]);
+  const topSell=sells.reduce((a,b)=>+b.sell<+a.sell?b:a,sells[0]);
+  if(topBuy){
+    if(bv) bv.textContent=fmtFull(+topBuy.buy,0);
+    if(bk) bk.textContent=topBuy.name;
+  }
+  if(topSell){
+    if(sv) sv.textContent=fmtFull(+topSell.sell,0);
+    if(sk) sk.textContent=topSell.name;
+  }
+  if(df&&STATE.CBU.USD&&topBuy){
+    const diff=+topBuy.buy-STATE.CBU.USD.rate;
+    const cls=diff>0?'up':diff<0?'dn':'';
+    df.innerHTML=`CBU: <b>${fmtFull(STATE.CBU.USD.rate,0)}</b> · farq: <span class="${cls}">${diff>0?'+':diff<0?'−':''}${fmtFull(Math.abs(diff),0)}</span>`;
   }
 }
 
@@ -633,32 +884,35 @@ function renderBankTable(){
   const q=(document.getElementById('bankSearch')?.value||'').toLowerCase().trim();
   let rows=q?allRows.filter(b=>b.name.toLowerCase().includes(q)):[...allRows];
   if(STATE.bankSort==='buy') rows.sort((a,b)=>b.buy-a.buy);
-  else if(STATE.bankSort==='sell') rows.sort((a,b)=>a.sell-b.sell);
+  // Sotish bo'yicha: e'lon qilinmagan (0) kurslar oxirida
+  else if(STATE.bankSort==='sell') rows.sort((a,b)=>(+a.sell>0?+a.sell:Infinity)-(+b.sell>0?+b.sell:Infinity));
   else rows.sort((a,b)=>b.buy-a.buy);
   if(!rows.length){
     document.getElementById('bankTable').innerHTML=`<div class="ltxt" style="padding:16px">⚠️ ${q?'Bank topilmadi':'Kurslar yo\'q'}</div>`;
     return;
   }
-  const sorted=[...allRows];
-  const topBuyBank=sorted.reduce((a,b)=>b.buy>a.buy?b:a,sorted[0]);
-  const topSellBank=sorted.reduce((a,b)=>b.sell<a.sell?b:a,sorted[0]);
-  const topBuy=topBuyBank.buy, topSell=topSellBank.sell;
+  // 0 = bank shu yo'nalishda kurs e'lon qilmagan (masalan RUB sotib olish) — "eng yaxshi" hisobiga kirmaydi
+  const buys=allRows.map(b=>+b.buy).filter(v=>v>0), sells=allRows.map(b=>+b.sell).filter(v=>v>0);
+  const topBuy=buys.length?Math.max(...buys):NaN, topSell=sells.length?Math.min(...sells):NaN;
   const dec=STATE.BANK_CUR==='RUB'?2:0;
+  const rateTxt=v=>+v>0?fmtFull(v,dec):'—';
+  // Bosilganda bank ma'lumoti indeks orqali olinadi — nom inline JS ga qo'yilmaydi (XSS/qo'shtirnoq xatosi)
+  _bankRowsView=rows;
   const cards=rows.map((b,idx)=>{
-    const isBestBuy=b.buy===topBuy;
-    const isBestSell=b.sell===topSell;
+    const isBestBuy=+b.buy===topBuy;
+    const isBestSell=+b.sell===topSell;
     const badge=isBestBuy?`<span class="brc-best">★ BUY</span>`:isBestSell?`<span class="brc-best sell">★ SELL</span>`:'';
-    return`<div class="brc" onclick="openBankCalc('${b.name.replace(/'/g,"\\'")}',${b.buy},${b.sell})">
+    return`<div class="brc" data-bank-idx="${idx}" role="button" tabindex="0">
       <div class="brc-body">
         <div class="brc-top">
           <span class="brc-n">${idx+1}</span>
-          <span class="brc-name">${b.name}</span>
+          <span class="brc-name">${esc(b.name)}</span>
           ${badge}
         </div>
         <div class="brc-rates">
-          <div class="brc-rate-item buy"><span>Sotib olish</span><b>${fmtFull(b.buy,dec)}</b></div>
+          <div class="brc-rate-item buy"><span>Sotib olish</span><b>${rateTxt(b.buy)}</b></div>
           <div class="brc-rate-div"></div>
-          <div class="brc-rate-item sell"><span>Sotish</span><b>${fmtFull(b.sell,dec)}</b></div>
+          <div class="brc-rate-item sell"><span>Sotish</span><b>${rateTxt(b.sell)}</b></div>
         </div>
       </div>
       <span class="brc-chev">›</span>
@@ -666,6 +920,19 @@ function renderBankTable(){
   }).join('');
   document.getElementById('bankTable').innerHTML=`<div class="brc-list">${cards}</div>`;
 }
+let _bankRowsView=[];
+// Bank kartasi bosilganda (delegatsiya) — sichqoncha va klaviatura (Enter/Space)
+function _onBankCardActivate(e){
+  const card=e.target.closest?.('#bankTable [data-bank-idx]');
+  if(!card) return;
+  if(e.type==='keydown'&&e.key!=='Enter'&&e.key!==' ') return;
+  e.preventDefault();
+  const b=_bankRowsView[+card.dataset.bankIdx];
+  if(b) openBankCalc(b.name,b.buy,b.sell);
+}
+// Enter/Space ni yuqoridagi umumiy role="button" handleri click ga aylantiradi — alohida keydown
+// tinglovchi qo'shilsa sheet ikki marta ochilardi
+document.addEventListener('click',_onBankCardActivate);
 
 // ══════════════════════════════════════════
 // ── P2P BOZOR KURSI ──
@@ -673,80 +940,61 @@ function renderBankTable(){
 let P2P={};
 let _p2pTab='buy'; // 'buy'=user oladi (USDT sotib olish takliflari) | 'sell'=user sotadi
 
-const _P2P_URL='https://p2p.binance.com/bapi/c2c/v2/friendly/c2c/adv/search';
-const _P2P_PROXIES=[
-  url=>`https://corsproxy.io/?url=${encodeURIComponent(url)}`,
-  url=>`https://api.allorigins.win/raw?url=${encodeURIComponent(url)}`,
-];
-
-async function _fetchP2PSide(tradeType){
-  const body=JSON.stringify({
-    asset:'USDT',fiat:'UZS',merchantCheck:false,
-    page:1,payTypes:[],publisherType:null,
-    rows:5,side:tradeType,tradeType
-  });
-  const headers={'Content-Type':'application/json'};
-
-  // 1. To'g'ridan-to'g'ri
-  try{
-    const ac=new AbortController(),tid=setTimeout(()=>ac.abort(),4000);
-    const r=await fetch(_P2P_URL,{method:'POST',headers,body,signal:ac.signal});
-    clearTimeout(tid);
-    if(r.ok){const d=await r.json();if(d.data?.length) return d.data;}
-  }catch(_){}
-
-  // 2. Proxy zanjiri
-  for(const mkProxy of _P2P_PROXIES){
-    try{
-      const ac=new AbortController(),tid=setTimeout(()=>ac.abort(),6000);
-      const r=await fetch(mkProxy(_P2P_URL),{method:'POST',headers,body,signal:ac.signal});
-      clearTimeout(tid);
-      if(r.ok){const d=await r.json();if(d.data?.length) return d.data;}
-    }catch(_){}
-  }
-  return null;
+// P2P endi faqat o'z backendimiz orqali (CONTRACT §3): corsproxy.io/allorigins o'lik, Binance esa
+// brauzerdan CORS bermaydi. Javob: {offers:[{price,min,max,nick,orders,rate}]}.
+function _normP2POffer(o){
+  const rate=Math.min(100,Math.max(0,Number(o?.rate)||0));
+  return {
+    price:Number(o?.price)||0,
+    minAmt:Number(o?.min)||0,
+    maxAmt:Number(o?.max)||0,
+    nick:String(o?.nick??'—').slice(0,64),
+    orders:Number(o?.orders)||0,
+    // Backend bajarilish foizini 0..100 da beradi (Binance monthFinishRate × 100)
+    ratePct:rate,
+  };
+}
+async function _fetchP2PSide(type){
+  const d=await apiFetch(`/api/p2p?type=${type}`,{timeout:20000,slowHint:false});
+  return (Array.isArray(d.offers)?d.offers:[]).map(_normP2POffer).filter(o=>o.price>0);
 }
 
-async function loadP2P(manual=false){
+function _p2pMessage(html){
   const bodyEl=document.getElementById('p2pBody');
-  if(manual&&bodyEl) bodyEl.innerHTML=`<div style="padding:16px;text-align:center;color:var(--text3);font-size:12px"><div style="font-size:24px;margin-bottom:6px">⏳</div>Yuklanmoqda...</div>`;
+  const lv=document.getElementById('p2pLive');
+  if(lv) lv.style.display='none';
+  if(bodyEl) bodyEl.innerHTML=`<div class="bn-empty">${html}</div>`;
+}
 
-  try{
-    const [buyData,sellData]=await Promise.all([
-      _fetchP2PSide('BUY'),
-      _fetchP2PSide('SELL')
-    ]);
-
-    if(!buyData&&!sellData){
-      const lv=document.getElementById('p2pLive');
-      if(lv) lv.style.display='none';
-      if(bodyEl) bodyEl.innerHTML=`<div style="padding:16px;text-align:center;color:var(--text3);font-size:11px">⚠️ P2P ma'lumotlari olishda xatolik.<br>Binance P2P <a href="https://p2p.binance.com" target="_blank" style="color:var(--gold)">saytini</a> ko'ring.</div>`;
+let _p2pLoading=null;
+async function loadP2P(manual=false){
+  if(_p2pLoading) return _p2pLoading;
+  // Keshdagi P2P ko'rsatilib turgan bo'lsa spinner bilan almashtirmaymiz
+  if(manual||!(P2P.buy?.length||P2P.sell?.length))
+    _p2pMessage(`<div class="spinner" style="margin:0 auto 8px"></div>Yuklanmoqda...`);
+  _p2pLoading=(async()=>{
+    const [b,s]=await Promise.allSettled([_fetchP2PSide('BUY'),_fetchP2PSide('SELL')]);
+    const buy=b.status==='fulfilled'?b.value:[];
+    const sell=s.status==='fulfilled'?s.value:[];
+    if(!buy.length&&!sell.length){
+      // Oldingi (kesh) ma'lumot bo'lsa uni qoldiramiz, faqat ogohlantiramiz
+      if(P2P.buy?.length||P2P.sell?.length){
+        if(manual) showToast('P2P yangilanmadi — oldingi ma\'lumot ko\'rsatilmoqda',{kind:'warn'});
+        return;
+      }
+      _p2pMessage(`⚠️ P2P ma'lumot vaqtincha mavjud emas
+        <button class="bn-retry" data-p2p-retry>↻ Qayta urinish</button>`);
       return;
     }
-
-    const parseOffer=item=>({
-      price:parseFloat(item.adv.price)||0,
-      minAmt:parseFloat(item.adv.minSingleTransAmount)||0,
-      maxAmt:parseFloat(item.adv.maxSingleTransAmount)||0,
-      qty:parseFloat(item.adv.tradableQuantity)||0,
-      nick:item.advertiser.nickName||'—',
-      orders:item.advertiser.monthOrderCount||0,
-      rate:item.advertiser.monthFinishRate||0,
-    });
-
-    P2P={
-      buy:buyData?buyData.map(parseOffer):[],   // Siz USDT sotib olasiz — eng arzon takliflar
-      sell:sellData?sellData.map(parseOffer):[], // Siz USDT sotasiz — eng qimmat takliflar
-      updated:Date.now()
-    };
+    P2P={buy,sell,updated:Date.now()};
     renderP2P();
     saveCache();
-  }catch(_){
-    const lv=document.getElementById('p2pLive');
-    if(lv) lv.style.display='none';
-    if(bodyEl) bodyEl.innerHTML=`<div style="padding:16px;text-align:center;color:var(--text3);font-size:11px">⚠️ P2P yuklanmadi</div>`;
-  }
+  })().finally(()=>{_p2pLoading=null;});
+  return _p2pLoading;
 }
+document.addEventListener('click',e=>{
+  if(e.target.closest?.('[data-p2p-retry]')){haptic('impact','light');loadP2P(true);}
+});
 
 function setP2PTab(tab){
   haptic('select');
@@ -767,9 +1015,10 @@ function renderP2P(){
     return;
   }
 
+  P2P.buy=P2P.buy||[];P2P.sell=P2P.sell||[];
   const bestBuy=P2P.buy[0]?.price||0;   // eng arzon USDT seller (user USDT oladi)
   const bestSell=P2P.sell[0]?.price||0; // eng qimmat USDT buyer (user USDT sotadi)
-  const cbuRate=STATE.CBU.USD?.rate||STATE.USD_UZS;
+  const cbuRate=usdRate();
   const bankBestBuy=(STATE.BANK_RATES.USD||[]).reduce((a,b)=>b.buy>a?b.buy:a,0);
   const spread=bestBuy>0&&bestSell>0?bestBuy-bestSell:0;
 
@@ -803,7 +1052,7 @@ function renderP2P(){
         <span class="p2p-diff-val" style="color:var(--text2)">${spread>0?fmtFull(spread,0)+' so\'m':'—'}</span>
       </div>
       <div class="p2p-diff-item">
-        <span class="p2p-diff-lbl">STATE.CBU farqi</span>
+        <span class="p2p-diff-lbl">CBU farqi</span>
         <span class="p2p-diff-val">${cbuRate>0?fmtDiff(diffCBU):'—'}</span>
       </div>
       <div class="p2p-diff-item">
@@ -819,8 +1068,12 @@ function renderP2P(){
         🔴 Siz sotasiz · ${P2P.sell.length} taklif
       </button>
     </div>
-    <div class="p2p-offers" id="p2pOffers"></div>`;
+    <div class="p2p-offers" id="p2pOffers"></div>
+    ${P2P.updated?`<div class="bn-stamp">Yangilangan: ${esc(_fmtStamp(P2P.updated))}</div>`:''}`;
 
+  // Tanlangan tab qayta chizishda ham saqlanadi
+  document.getElementById('p2ptab-buy')?.classList.toggle('on',_p2pTab==='buy');
+  document.getElementById('p2ptab-sell')?.classList.toggle('on',_p2pTab==='sell');
   _renderP2POffers();
 }
 
@@ -831,16 +1084,18 @@ function _renderP2POffers(){
   if(!offers?.length){el.innerHTML='';return;}
   const isBuy=_p2pTab==='buy';
 
-  el.innerHTML=`<div class="p2p-offers-lbl">${isBuy?'Eng arzon USDT sellерlar (siz sotib olasiz)':'Eng yuqori USDT buyerlar (siz sotasiz)'}</div>`
+  // Binance savdo sahifasi — URL faqat bizning shablondan, tashqi ma'lumot qo'shilmaydi
+  const url=`https://p2p.binance.com/trade/${isBuy?'buy':'sell'}/USDT?fiat=UZS`;
+  const kfmt=v=>v>=1000000?(v/1000000).toFixed(1)+'M':(v/1000).toFixed(0)+'K';
+  el.innerHTML=`<div class="p2p-offers-lbl">${isBuy?'Eng arzon USDT sotuvchilar (siz sotib olasiz)':'Eng yuqori USDT xaridorlar (siz sotasiz)'}</div>`
     +offers.map((o,i)=>{
-      const url=`https://p2p.binance.com/trade/${isBuy?'buy':'sell'}/USDT?fiat=UZS`;
-      const minK=o.minAmt>=1000000?(o.minAmt/1000000).toFixed(1)+'M':(o.minAmt/1000).toFixed(0)+'K';
-      const maxK=o.maxAmt>=1000000?(o.maxAmt/1000000).toFixed(1)+'M':(o.maxAmt/1000).toFixed(0)+'K';
-      return`<div class="p2p-row" onclick="window.open('${url}','_blank');haptic('impact','light')">
+      const minK=kfmt(o.minAmt||0), maxK=kfmt(o.maxAmt||0);
+      const ratePct=o.ratePct??((o.rate||0)*100);
+      return`<div class="p2p-row" data-ext-url="${attr(url)}" role="link" tabindex="0">
         <div style="font-size:18px;width:30px;text-align:center;flex-shrink:0">${i===0?'⭐':'👤'}</div>
         <div class="p2p-trader">
-          <div class="p2p-trader-name">${o.nick}</div>
-          <div class="p2p-trader-stat">${o.orders} ta savdo · ${(o.rate*100).toFixed(1)}% bajarilgan</div>
+          <div class="p2p-trader-name">${esc(o.nick)}</div>
+          <div class="p2p-trader-stat">${fmtFull(Number(o.orders)||0)} ta savdo · ${(Number(ratePct)||0).toFixed(1)}% bajarilgan</div>
         </div>
         <div>
           <div class="p2p-row-price" style="color:${isBuy?'var(--green)':'var(--red)'}">${fmtFull(o.price,0)}</div>
@@ -851,154 +1106,194 @@ function _renderP2POffers(){
     }).join('');
 }
 
-// ── STATE.CRYPTO ──
-const _CRYPTO_API='https://banknews-bot.onrender.com/api/crypto/top';
+// ── KRIPTO ──
+// Manbalar ketma-ket (F11): 1) CoinGecko /coins/markets — id, nom, rasm, market cap, supply, ATH bor;
+// 2) o'z backendimiz /api/crypto/top; 3) Binance (oz sonli koin, oxirgi chora).
+// Oldin Promise.any eng tez javobni olardi — Binance'ning 9 ta nomsiz koini ro'yxatni qisqartirib qo'yardi.
+const CRYPTO_TOP_N=100;
 
-// Manba funksiyalari — parallel chaqiriladi
-async function _cryptoFromBackend(usdRate){
-  const ac=new AbortController();
-  setTimeout(()=>ac.abort(),7000);
-  const r=await fetch(`${_CRYPTO_API}?usd_rate=${usdRate}`,{signal:ac.signal});
-  if(!r.ok) throw new Error(r.status);
-  const j=await r.json();
-  if(!j.ok||!Array.isArray(j.data)||j.data.length<5) throw new Error('empty');
-  const m={};
-  j.data.forEach(c=>{
-    const s=(c.symbol||'').toUpperCase();
-    if(s) m[s]={rank:c.rank||9999,name:c.name||s,image:c.image||'',cgId:c.id||'',
-      usd:c.price||0,change:c.change||0,uzs:c.uzs||(c.price||0)*usdRate,mcap:c.mcap||0,volume:c.volume||0};
-  });
-  if(Object.keys(m).length<5) throw new Error('too few');
-  return m;
-}
-
-async function _cryptoFromCoinGecko(usdRate){
-  const ac=new AbortController();
-  setTimeout(()=>ac.abort(),8000);
-  const r=await fetch(
-    'https://api.coingecko.com/api/v3/coins/markets?vs_currency=usd&order=market_cap_desc&per_page=100&page=1&sparkline=false&price_change_percentage=24h',
-    {signal:ac.signal});
-  if(!r.ok) throw new Error(r.status);
-  const arr=await r.json();
-  if(!Array.isArray(arr)||arr.length<5) throw new Error('empty');
+async function _cryptoFromCoinGecko(signal){
+  const arr=await fetchJSON(
+    `https://api.coingecko.com/api/v3/coins/markets?vs_currency=usd&order=market_cap_desc&per_page=${CRYPTO_TOP_N}&page=1&sparkline=false&price_change_percentage=24h`,
+    {timeout:9000,signal});
+  if(!Array.isArray(arr)||arr.length<5) throw new NetError('CoinGecko bo\'sh javob');
   const m={};
   arr.forEach(c=>{
-    const s=(c.symbol||'').toUpperCase();
-    if(s) m[s]={rank:c.market_cap_rank||999,name:c.name||s,image:c.image||'',
-      cgId:c.id||'',usd:c.current_price||0,change:c.price_change_percentage_24h||0,
-      uzs:(c.current_price||0)*usdRate,mcap:c.market_cap||0,volume:c.total_volume||0};
+    const s=String(c.symbol||'').toUpperCase();
+    // Bir xil belgili koinlar bo'lsa — kattaroq (yuqori reytingli) qoladi
+    if(s&&!m[s]) m[s]={rank:c.market_cap_rank||9999,name:c.name||s,image:c.image||'',cgId:c.id||'',
+      usd:Number(c.current_price)||0,change:Number(c.price_change_percentage_24h)||0,
+      mcap:Number(c.market_cap)||0,volume:Number(c.total_volume)||0,
+      supply:Number(c.circulating_supply)||0,ath:Number(c.ath)||0};
   });
-  if(Object.keys(m).length<5) throw new Error('too few');
   return m;
 }
 
-async function _cryptoFromBinance(usdRate){
-  const PAIRS={BTC:'BTCUSDT',ETH:'ETHUSDT',BNB:'BNBUSDT',SOL:'SOLUSDT',TON:'TONUSDT',XRP:'XRPUSDT',ADA:'ADAUSDT',DOGE:'DOGEUSDT'};
-  const ac=new AbortController();
-  setTimeout(()=>ac.abort(),6000);
-  const r=await fetch(
-    `https://api.binance.com/api/v3/ticker/24hr?symbols=${encodeURIComponent(JSON.stringify(Object.values(PAIRS)))}`,
-    {signal:ac.signal});
-  const arr=await r.json();
-  if(!Array.isArray(arr)||arr.length<3) throw new Error('empty');
+async function _cryptoFromBackend(signal){
+  const j=await apiFetch(`/api/crypto/top`,{timeout:20000,signal,slowHint:false});
+  if(!Array.isArray(j.data)||j.data.length<5) throw new NetError('Backend bo\'sh javob');
+  const m={};
+  j.data.slice(0,CRYPTO_TOP_N).forEach(c=>{
+    const s=String(c.symbol||'').toUpperCase();
+    if(s&&!m[s]) m[s]={rank:c.rank||9999,name:c.name||s,image:c.image||'',cgId:c.id||CG_IDS[s]?.[0]||'',
+      usd:Number(c.price)||0,change:Number(c.change_24h??c.change)||0,
+      mcap:Number(c.market_cap??c.mcap)||0,volume:Number(c.volume)||0,
+      supply:Number(c.circulating_supply)||0,ath:Number(c.ath)||0};
+  });
+  return m;
+}
+
+async function _cryptoFromBinance(signal){
+  const syms=Object.keys(CG_IDS).filter(s=>s!=='USDT');
+  const pairs=syms.map(s=>s+'USDT');
+  const arr=await fetchJSON(
+    `https://api.binance.com/api/v3/ticker/24hr?symbols=${encodeURIComponent(JSON.stringify(pairs))}`,
+    {timeout:7000,signal});
+  if(!Array.isArray(arr)) throw new NetError('Binance bo\'sh javob');
   const m={};
   arr.forEach(t=>{
-    const sym=Object.keys(PAIRS).find(k=>PAIRS[k]===t.symbol);
-    if(sym){const usd=parseFloat(t.lastPrice)||0,chg=parseFloat(t.priceChangePercent)||0;
-      if(usd>0) m[sym]={rank:999,name:sym,image:CLOGO[sym]||'',cgId:'',usd,change:chg,uzs:usd*usdRate,mcap:0,volume:0};}
+    const sym=String(t.symbol||'').replace(/USDT$/,'');
+    const usd=Number(t.lastPrice)||0;
+    if(CG_IDS[sym]&&usd>0) m[sym]={rank:9999,name:CG_IDS[sym][1],image:CLOGO[sym]||'',cgId:CG_IDS[sym][0],
+      usd,change:Number(t.priceChangePercent)||0,mcap:0,volume:Number(t.quoteVolume)||0,supply:0,ath:0};
   });
-  m.USDT={rank:3,name:'Tether',image:CLOGO.USDT||'',cgId:'tether',usd:1,change:0,uzs:usdRate,mcap:0,volume:0};
-  if(Object.keys(m).length<3) throw new Error('too few');
+  m.USDT={rank:9999,name:'Tether',image:CLOGO.USDT||'',cgId:'tether',usd:1,change:0,mcap:0,volume:0,supply:0,ath:0};
   return m;
 }
 
-async function loadCrypto(){
-  const usdRate=STATE.USD_UZS||12500;
-  // Uchala manbani PARALLEL yuborish — birinchi muvaffaqiyatli javob ishlatiladi
-  try{
-    const crypto=await Promise.any([
-      _cryptoFromBackend(usdRate),
-      _cryptoFromCoinGecko(usdRate),
-      _cryptoFromBinance(usdRate),
-    ]);
-    STATE.CRYPTO=crypto;
-    renderCrypto();
-  }catch(e){
-    document.getElementById('c-load').innerHTML=`<div class="ltxt">❌ ${tx('err')}</div>`;
-  }
+// Bir vaqtda faqat bitta yuklash; yangisi boshlansa eskisi bekor qilinadi (F20)
+let _cryptoReq=null,_cryptoAC=null;
+function loadCrypto(){
+  if(_cryptoReq) return _cryptoReq;
+  _cryptoAC=new AbortController();
+  const signal=_cryptoAC.signal;
+  _cryptoReq=(async()=>{
+    for(const src of [_cryptoFromCoinGecko,_cryptoFromBackend,_cryptoFromBinance]){
+      try{
+        const m=await src(signal);
+        if(Object.keys(m).length>=3){
+          STATE.CRYPTO=m;
+          STATE.CRYPTO_AT=Date.now();
+          renderCrypto();
+          return true;
+        }
+      }catch(e){if(e.code==='ABORTED') return false;}
+    }
+    if(!Object.keys(STATE.CRYPTO).length){
+      const ld=document.getElementById('c-load');
+      if(ld){
+        ld.style.display='';
+        ld.innerHTML=`<div class="bn-empty">⚠️ Kripto narxlari yuklanmadi<button class="bn-retry" data-crypto-retry>↻ Qayta urinish</button></div>`;
+      }
+    }
+    return false;
+  })().finally(()=>{_cryptoReq=null;});
+  return _cryptoReq;
 }
+document.addEventListener('click',e=>{
+  if(!e.target.closest?.('[data-crypto-retry]')) return;
+  haptic('impact','light');
+  const ld=document.getElementById('c-load');
+  if(ld) ld.innerHTML=`<div class="spinner"></div><div class="ltxt">Yuklanmoqda...</div>`;
+  loadCrypto();
+});
+
+// Kalkulyator/portfel kripto kursini talab qilsa — panel ochilmagan bo'lsa ham bir marta yuklash
+function ensureCrypto(){
+  if(Object.keys(STATE.CRYPTO).length) return Promise.resolve(true);
+  return loadCrypto();
+}
+
+const _fmtCoinUsd=usd=>usd>=1000?'$'+fmt(usd,0):usd>=1?'$'+fmt(usd,2):usd>=0.01?'$'+usd.toFixed(4):'$'+usd.toFixed(6);
+
 function renderCrypto(){
-  document.getElementById('c-load').style.display='none';
-  document.getElementById('c-body').style.display='block';
+  const ld=document.getElementById('c-load'), body=document.getElementById('c-body');
+  if(ld) ld.style.display='none';
+  if(body) body.style.display='block';
+  const grid=document.getElementById('cgrid');
+  if(!grid) return;
+  const n=Object.keys(STATE.CRYPTO).length;
+  const lbl=document.getElementById('cryptoTopLbl');
+  if(lbl) lbl.textContent=n>=CRYPTO_TOP_N?`Top ${CRYPTO_TOP_N} kripto`:`Kripto narxlari (${n})`;
   const q=(document.getElementById('csearchInput')?.value||'').toLowerCase().trim();
   const entries=Object.entries(STATE.CRYPTO)
-    .filter(([sym,d])=>!q||sym.toLowerCase().includes(q)||(d.name||'').toLowerCase().includes(q))
-    .sort((a,b)=>(a[1].rank||999)-(b[1].rank||999));
-  document.getElementById('cgrid').innerHTML=entries.map(([sym,d])=>{
+    .filter(([sym,d])=>!q||sym.toLowerCase().includes(q)||String(d.name||'').toLowerCase().includes(q))
+    .sort((a,b)=>(a[1].rank||9999)-(b[1].rank||9999));
+  const rate=usdRate();
+  grid.innerHTML=entries.map(([sym,d])=>{
     const usd=d.usd||0;
-    const p=usd>=1000?'$'+fmt(usd,0):usd>=1?'$'+fmt(usd,2):usd>=0.01?'$'+usd.toFixed(4):'$'+usd.toFixed(6);
     const chg=d.change||0;
-    const logo=d.image?`<img src="${d.image}" alt="${sym}" loading="lazy" onerror="this.style.display='none'">`:sym.slice(0,3);
-    return`<div class="citem" onclick="openCryptoDetail('${sym}')" style="cursor:pointer">
-      <span class="crank">${d.rank<100?d.rank:''}</span>
+    const img=safeUrl(d.image);
+    const logo=img?`<img src="${attr(img)}" alt="" loading="lazy" onerror="this.style.display='none'">`:esc(sym.slice(0,3));
+    return`<div class="citem" data-sym="${attr(sym)}" role="button" tabindex="0" style="cursor:pointer">
+      <span class="crank">${d.rank<1000?d.rank:''}</span>
       <div class="cico-s">${logo}</div>
       <div class="cname-b">
-        <div class="cname-full">${d.name||sym}</div>
-        <div class="csym-lbl">${sym}</div>
+        <div class="cname-full">${esc(d.name||sym)}</div>
+        <div class="csym-lbl">${esc(sym)} · ${fmtFull(Math.round(usd*rate))} so'm</div>
       </div>
       <div class="cprice-b">
-        <div class="cprice-val">${p}</div>
+        <div class="cprice-val">${_fmtCoinUsd(usd)}</div>
         <div class="cpct ${cl(chg)}">${ar(chg)} ${Math.abs(chg).toFixed(2)}%</div>
       </div>
     </div>`;
   }).join('')||`<div style="padding:24px;text-align:center;color:var(--text3);font-size:13px">Topilmadi</div>`;
 }
+// Koin bosilganda — belgi data-sym dan (inline onclick ga tashqi matn qo'yilmaydi)
+function _onCoinActivate(e){
+  const it=e.target.closest?.('#cgrid [data-sym]');
+  if(!it) return;
+  if(e.type==='keydown'&&e.key!=='Enter'&&e.key!==' ') return;
+  e.preventDefault();
+  openCryptoDetail(it.dataset.sym);
+}
+document.addEventListener('click',_onCoinActivate);
 
-// ── STATE.CRYPTO DETAIL ──
+// ── KRIPTO DETAL ──
 let _cdCoin=null;
+let _cdChartSeq=0,_cdChartAC=null; // eski grafik javobi yangi koinga chizilmasin (F20)
+let _cdAISeq=0;
 
 function openCryptoDetail(sym){
-  haptic('select');
   const d=STATE.CRYPTO[sym];
   if(!d) return;
+  haptic('select');
   _cdCoin=sym;
+  _cdAISeq++;
 
-  // Header
-  document.getElementById('cdLogo').innerHTML=d.image
-    ?`<img src="${d.image}" alt="${sym}" style="width:100%;height:100%;display:block;object-fit:cover;border-radius:50%">`
-    :sym.slice(0,3);
+  // Sarlavha — rasm URL faqat http(s), matnlar textContent orqali
+  const img=safeUrl(d.image);
+  document.getElementById('cdLogo').innerHTML=img
+    ?`<img src="${attr(img)}" alt="" style="width:100%;height:100%;display:block;object-fit:cover;border-radius:50%">`
+    :esc(sym.slice(0,3));
   document.getElementById('cdName').textContent=d.name||sym;
-  document.getElementById('cdSym').textContent=sym;
+  document.getElementById('cdSym').textContent=d.rank&&d.rank<9999?`${sym} · #${d.rank}`:sym;
 
-  // Narx
+  // Narx (USD) va so'mdagi ekvivalent — joriy CBU kursi bilan
   const usd=d.usd||0;
-  const p=usd>=1000?'$'+fmt(usd,0):usd>=1?'$'+fmt(usd,2):usd>=0.01?'$'+usd.toFixed(4):'$'+usd.toFixed(6);
-  document.getElementById('cdPrice').textContent=p;
+  document.getElementById('cdPrice').textContent=_fmtCoinUsd(usd);
   const chg=d.change||0;
   document.getElementById('cdChange').innerHTML=
     `<span style="color:${chg>=0?'var(--green)':'var(--red)'};font-weight:700">${ar(chg)} ${Math.abs(chg).toFixed(2)}%</span>`+
-    `<span style="color:var(--text3);margin-left:6px">so'nggi 24 soat</span>`;
+    `<span style="color:var(--text3);margin-left:6px">24 soat · ≈ ${fmtFull(Math.round(usd*usdRate()))} so'm</span>`;
 
-  // Bozor ma'lumotlari
+  // Bozor ma'lumotlari — manbada yo'q maydon "—"
   document.getElementById('cdMarket').innerHTML=[
-    ['Bozor qiymati', fmtBig(d.market_cap)],
-    ['24s hajmi',     fmtBig(d.volume)],
-    ['Muomala',       d.supply?fmtBig(d.supply).replace('$','')+''+sym:'—'],
-    ['ATH',           d.ath?'$'+fmt(d.ath,d.ath>=1?2:4):'—'],
+    ['Bozor qiymati', d.mcap?fmtBig(d.mcap):'—'],
+    ['24s hajmi',     d.volume?fmtBig(d.volume):'—'],
+    ['Muomalada',     d.supply?`${fmtBig(d.supply).replace('$','')} ${esc(sym)}`:'—'],
+    ['ATH',           d.ath?_fmtCoinUsd(d.ath):'—'],
   ].map(([lbl,val])=>`<div class="cd-mitem"><div class="cd-mitem-lbl">${lbl}</div><div class="cd-mitem-val">${val}</div></div>`).join('');
 
-  // AI reset
-  document.getElementById('cdAI').innerHTML=`<button onclick="loadCryptoAI()" style="width:100%;padding:13px;background:linear-gradient(135deg,#ffb300,#ff9500);border:none;border-radius:12px;color:#000;font-weight:800;font-size:13px;cursor:pointer">🤖 AI Tahlil qilish</button>`;
+  _aiResetBtn('crypto');
 
   // Grafik tugmalari reset
   document.querySelectorAll('.cd-rbtn').forEach((b,i)=>b.classList.toggle('on',i===0));
-  document.getElementById('cdChart').innerHTML=`<div class="spinner" style="width:22px;height:22px;border-width:2px"></div>`;
 
-  // Sheet ochish
   document.getElementById('cdOverlay').classList.add('open');
   document.getElementById('cdPanel').classList.add('open');
+  pushBack(closeCryptoDetail,'cryptoDetail');
 
-  // Grafikni yuklash
   loadCryptoChart(7);
 }
 
@@ -1006,34 +1301,43 @@ function closeCryptoDetail(){
   haptic('select');
   document.getElementById('cdOverlay').classList.remove('open');
   document.getElementById('cdPanel').classList.remove('open');
+  // Kutilayotgan grafik/AI javoblari endi kerak emas
+  _cdChartSeq++;_cdAISeq++;
+  _cdChartAC?.abort();
+  popBack('cryptoDetail');
 }
 
-async function loadCryptoChart(days, btn){
+function _cdChartMsg(box,msg){
+  box.innerHTML=`<div style="text-align:center;color:var(--text3);font-size:11px;padding:20px 0">${esc(msg)}</div>`;
+}
+
+async function loadCryptoChart(days,btn){
   if(btn){
     document.querySelectorAll('.cd-rbtn').forEach(b=>b.classList.remove('on'));
     btn.classList.add('on');
   }
+  days=Number(days)||7;
   const sym=_cdCoin;
   const d=STATE.CRYPTO[sym];
-  if(!d) return;
-  const cgId=d.cgId||sym.toLowerCase();
-  document.getElementById('cdChart').innerHTML=`<div class="spinner" style="width:22px;height:22px;border-width:2px"></div>`;
+  const box=document.getElementById('cdCoinChart');
+  if(!d||!box) return;
+  const seq=++_cdChartSeq;
+  _cdChartAC?.abort();
+  _cdChartAC=new AbortController();
+  box.innerHTML=`<div class="spinner" style="width:22px;height:22px;border-width:2px"></div>`;
+  // OHLC uchun CoinGecko id kerak (belgi emas: "btc" emas, "bitcoin")
+  const cgId=d.cgId||CG_IDS[sym]?.[0];
+  if(!cgId){_cdChartMsg(box,'Grafik mavjud emas');return;}
   try{
-    // OHLC endpoint — sham grafigi uchun open/high/low/close
-    const ac=new AbortController(),tid=setTimeout(()=>ac.abort(),9000);
-    const r=await fetch(`https://api.coingecko.com/api/v3/coins/${cgId}/ohlc?vs_currency=usd&days=${days}`,{signal:ac.signal});
-    clearTimeout(tid);
-    const arr=await r.json();
-    if(!Array.isArray(arr)||arr.length<2){
-      document.getElementById('cdChart').innerHTML=`<div style="text-align:center;color:var(--text3);font-size:11px;padding:20px 0">Grafik mavjud emas</div>`;
-      return;
-    }
+    const arr=await fetchJSON(`https://api.coingecko.com/api/v3/coins/${encodeURIComponent(cgId)}/ohlc?vs_currency=usd&days=${days}`,
+      {timeout:9000,signal:_cdChartAC.signal});
+    if(seq!==_cdChartSeq) return;
+    if(!Array.isArray(arr)||arr.length<2){_cdChartMsg(box,'Grafik mavjud emas');return;}
 
     // Ko'p bo'lsa kamaytirish (max ~55 sham)
     const step=Math.max(1,Math.floor(arr.length/55));
-    const ohlc=arr.filter((_,i)=>i%step===0);
+    const ohlc=arr.filter((_,i)=>i%step===0).map(r=>r.map(Number));
 
-    // Min/max hisoblash (wick uchun h va l)
     const allP=ohlc.flatMap(([,o,h,l,c])=>[o,h,l,c]);
     const mn=Math.min(...allP),mx=Math.max(...allP);
     const range=mx-mn||1;
@@ -1045,129 +1349,56 @@ async function loadCryptoChart(days, btn){
     const py=v=>padT+(1-(v-mn)/range)*(H-padT-padB);
 
     const candles=ohlc.map(([,o,h,l,c],i)=>{
-      const cx=(padL+(i+0.5)*slotW).toFixed(2);
-      const isUp=c>=o;
-      const col=isUp?'#00d68f':'#ff4757';
+      const cx=padL+(i+0.5)*slotW;
+      const col=c>=o?'#00d68f':'#ff4757';
       const bodyTop=py(Math.max(o,c)).toFixed(2);
       const bodyH=Math.max(1,Math.abs(py(o)-py(c))).toFixed(2);
-      const halfCw=(cw/2).toFixed(2);
-      return`<line x1="${cx}" y1="${py(h).toFixed(2)}" x2="${cx}" y2="${py(l).toFixed(2)}" stroke="${col}" stroke-width="0.8" opacity="0.7"/>
-<rect x="${(parseFloat(cx)-cw/2).toFixed(2)}" y="${bodyTop}" width="${cw.toFixed(2)}" height="${bodyH}" fill="${col}" rx="0.5"/>`;
+      return`<line x1="${cx.toFixed(2)}" y1="${py(h).toFixed(2)}" x2="${cx.toFixed(2)}" y2="${py(l).toFixed(2)}" stroke="${col}" stroke-width="0.8" opacity="0.7"/>
+<rect x="${(cx-cw/2).toFixed(2)}" y="${bodyTop}" width="${cw.toFixed(2)}" height="${bodyH}" fill="${col}" rx="0.5"/>`;
     }).join('');
 
-    const pFirst=arr[0][1],pLast=arr[arr.length-1][4];
+    const pFirst=Number(arr[0][1]),pLast=Number(arr[arr.length-1][4]);
     const pDiff=((pLast-pFirst)/pFirst*100).toFixed(2);
     const isUp=pLast>=pFirst;
-    const fmtP=v=>v>=1000?'$'+fmt(v,0):v>=1?'$'+fmt(v,2):'$'+v.toFixed(4);
 
-    document.getElementById('cdChart').innerHTML=`
-      <svg viewBox="0 0 ${W} ${H}" style="width:100%;height:${H}px;display:block">${candles}</svg>
-      <div style="display:flex;justify-content:space-between;font-size:9.5px;color:var(--text3);font-family:'JetBrains Mono',monospace;margin-top:5px;padding:0 2px">
-        <span>${days===7?'7 kun':days===30?'1 oy':'3 oy'} oldin: ${fmtP(pFirst)}</span>
+    box.innerHTML=`
+      <svg viewBox="0 0 ${W} ${H}" style="width:100%;height:${H}px;display:block" role="img" aria-label="${attr(sym)} narx grafigi">${candles}</svg>
+      <div style="display:flex;justify-content:space-between;font-size:9.5px;color:var(--text3);margin-top:5px;padding:0 2px">
+        <span>${days===7?'7 kun':days===30?'1 oy':'3 oy'} oldin: ${_fmtCoinUsd(pFirst)}</span>
         <span style="color:${isUp?'var(--green)':'var(--red)'};font-weight:700">${isUp?'+':''}${pDiff}%</span>
       </div>`;
-  }catch(_){
-    document.getElementById('cdChart').innerHTML=`<div style="text-align:center;color:var(--text3);font-size:11px;padding:20px 0">Grafik yuklanmadi</div>`;
+  }catch(e){
+    if(seq!==_cdChartSeq||e.code==='ABORTED') return;
+    _cdChartMsg(box,e.status===429?'CoinGecko limiti — birozdan so\'ng urinib ko\'ring':'Grafik yuklanmadi');
   }
 }
 
-async function loadCryptoAI(){
+// Koin bo'yicha AI: shaxsiy Gemini kaliti bo'lsa — aynan shu koin bo'yicha; bo'lmasa server tahlili
+function loadCryptoAI(force=false){
   const sym=_cdCoin;
   const d=STATE.CRYPTO[sym];
-  if(!d) return;
+  const el=document.getElementById('cdAI');
+  if(!d||!el) return;
   haptic('select');
-  const aiEl=document.getElementById('cdAI');
-  aiEl.innerHTML=`<div style="display:flex;align-items:center;gap:10px;padding:12px;color:var(--text2);font-size:12px">
-    <div class="spinner" style="width:18px;height:18px;border-width:2px;flex-shrink:0"></div>AI tahlil tayyorlanmoqda...</div>`;
-  const showResult=txt=>{
-    const paras=txt.split('\n').filter(l=>l.trim()).map(l=>`<p style="margin:0 0 8px;line-height:1.6;font-size:12px;color:var(--text2)">${l}</p>`).join('');
-    aiEl.innerHTML=`<div>${paras}</div><div style="font-size:10px;color:var(--text3);margin-top:10px;text-align:center">Bu moliyaviy maslahat emas</div>`;
-  };
-  const showErr=msg=>{
-    aiEl.innerHTML=`<div style="color:var(--red);font-size:12px;text-align:center;padding:10px">${msg}</div>
-      <button onclick="loadCryptoAI()" style="width:100%;padding:10px;background:var(--surface);border:1px solid var(--glass-border);border-radius:10px;color:var(--text);font-size:12px;cursor:pointer;margin-top:8px">Qayta urinish</button>`;
-  };
-  // Gemini to'g'ridan-to'g'ri
-  try{
-    const usd=d.usd||0;
-    const prompt=`${d.name||sym} (${sym}) kripto valyuta haqida qisqa tahlil yoz (3-4 gap, o'zbek tilida):\nJoriy narx: $${usd>=1?fmt(usd,2):usd.toFixed(4)}\n24s o'zgarish: ${(d.change||0).toFixed(2)}%\n\nNarx tendensiyasi, texnik ko'rsatkichlar va qisqa muddatli prognoz.`;
-    const txt=await _callGeminiDirect(prompt);
-    if(txt) showResult(txt);
-    else showErr('Javob kelmadi');
-  }catch(e){
-    if(e.message==='NO_KEY')
-      aiEl.innerHTML=`<div style="font-size:12px;color:var(--text2);text-align:center;padding:10px">AI Tahlil bo'limida Gemini API key kiriting</div>`;
-    else if(e.message==='LIMIT')
-      showErr('⚡ Kunlik limit tugadi. Ertaga urinib ko\'ring.');
-    else showErr(e.message||'Xato');
-  }
+  const seq=++_cdAISeq;
+  const usd=d.usd||0;
+  const prompt=`${d.name||sym} (${sym}) kriptovalyutasi haqida qisqa tahlil yoz (3-4 gap, o'zbek tilida, oddiy matn, HTML ishlatma):
+Joriy narx: ${_fmtCoinUsd(usd)}
+24 soatlik o'zgarish: ${(d.change||0).toFixed(2)}%
+${d.mcap?`Bozor qiymati: ${fmtBig(d.mcap)}\n`:''}
+Narx tendensiyasi va qisqa muddatli xavflar haqida yoz.`;
+  return runItemAI({el,ctx:'crypto',prompt,cacheKey:'coin_'+sym,force,isCurrent:()=>seq===_cdAISeq&&_cdCoin===sym});
 }
 
-// ── STATE.METALS ──
+// ── METALLAR (F3) ──
+// Narxlar faqat banks_data.json `metals` dan (backend skripti yozadi). Yahoo (CORS yo'q) va
+// CoinGecko (noto'g'ri "silver" token, platina/palladiy yo'q) olib tashlandi.
 async function loadMetals(){
-  async function yfPrice(symbol){
-    for(const host of ['query1','query2']){
-      try{
-        const ac=new AbortController(),tid=setTimeout(()=>ac.abort(),6000);
-        const r=await fetch(
-          `https://${host}.finance.yahoo.com/v8/finance/chart/${symbol}`,
-          {signal:ac.signal}
-        );
-        clearTimeout(tid);
-        if(!r.ok) continue;
-        const d=await r.json();
-        const meta=d?.chart?.result?.[0]?.meta;
-        if(!meta||!(meta.regularMarketPrice>0)) continue;
-        return {usd:meta.regularMarketPrice, change:meta.regularMarketChangePercent||0};
-      }catch(_){}
-    }
-    return null;
-  }
-
-  let metals = {};
-
-  // 1. Yahoo Finance — oltin GC=F, kumush SI=F, platina PL=F, palladiy PA=F
-  const [goldYF,silverYF,platYF,palYF]=await Promise.all([
-    yfPrice('GC=F'),yfPrice('SI=F'),yfPrice('PL=F'),yfPrice('PA=F')
-  ]);
-  if(goldYF?.usd>0)  metals.XAU={usd:goldYF.usd, change:goldYF.change, uzs:goldYF.usd*STATE.USD_UZS, gram:goldYF.usd/31.1035};
-  if(silverYF?.usd>0) metals.XAG={usd:silverYF.usd,change:silverYF.change,uzs:silverYF.usd*STATE.USD_UZS,gram:silverYF.usd/31.1035};
-  if(platYF?.usd>0)  metals.XPT={usd:platYF.usd,  change:platYF.change,  uzs:platYF.usd*STATE.USD_UZS,  gram:platYF.usd/31.1035};
-  if(palYF?.usd>0)   metals.XPD={usd:palYF.usd,   change:palYF.change,   uzs:palYF.usd*STATE.USD_UZS,   gram:palYF.usd/31.1035};
-
-  // 2. CoinGecko — yo'q bo'lgan metallar uchun fallback
-  const missing=[];
-  if(!metals.XAU) missing.push('pax-gold');
-  if(!metals.XAG) missing.push('silver');
-  if(!metals.XPT) missing.push('platinum');
-  if(!metals.XPD) missing.push('palladium');
-  if(missing.length){
-    try{
-      const ac=new AbortController(),tid=setTimeout(()=>ac.abort(),5000);
-      const r=await fetch(
-        `https://api.coingecko.com/api/v3/simple/price?ids=${missing.join(',')}&vs_currencies=usd&include_24hr_change=true`,
-        {signal:ac.signal}
-      );
-      clearTimeout(tid);
-      const d=await r.json();
-      const cgMap={'pax-gold':'XAU','silver':'XAG','platinum':'XPT','palladium':'XPD'};
-      for(const [cgId,sym] of Object.entries(cgMap)){
-        if(!metals[sym]&&d[cgId]?.usd>0){
-          const usd=d[cgId].usd;
-          metals[sym]={usd,change:d[cgId].usd_24h_change||0,uzs:usd*STATE.USD_UZS,gram:usd/31.1035};
-        }
-      }
-    }catch(_){}
-  }
-
-  STATE.METALS=metals;
-  if(Object.keys(metals).length>0){
-    renderMetals();
-    saveCache();
-  }else{
-    document.getElementById('m-load').innerHTML=`<div class="ltxt">❌ ${tx('err')}</div>`;
-  }
+  // JSON hali kelmagan bo'lsa — bitta umumiy so'rov (bank kurslari bilan bo'lishiladi)
+  if(!STATE.METALS_CHECKED) await loadBankRates();
+  renderMetals();
 }
+
 // ── Unit toggle ──
 function setUnit(unit){
   haptic('select');
@@ -1178,80 +1409,89 @@ function setUnit(unit){
   renderMetalsGrid();
 }
 
-function renderMetalsGrid(){
-  document.getElementById('mgrid').innerHTML=Object.entries(STATE.METALS).map(([sym,d])=>{
-    const m=MDATA[sym]; if(!m) return'';
-    const chg     = d.change||0;
-    const gramUsd = d.gram||(d.usd/31.1035);
-    const gramUzs = Math.round(gramUsd*STATE.USD_UZS);
-    const ozUzs   = Math.round(d.usd*STATE.USD_UZS);
-
-    // Birlikka qarab asosiy narx
-    const isGram   = STATE.METAL_UNIT==='g';
-    const mainUsd  = isGram ? gramUsd : d.usd;
-    const mainUzs  = isGram ? gramUzs : ozUzs;
-    const unitLbl  = isGram ? 'g' : 'oz';
-    const otherUsd = isGram ? d.usd : gramUsd;
-    const otherLbl = isGram ? 'oz' : 'g';
-
-    const chgBadge = `<span class="mch ${cl(chg)}">${ar(chg)} ${Math.abs(chg).toFixed(2)}%</span>`;
-    const wkBadge  = d.week_change&&d.week_change!==0
-      ?`<span style="font-family:'JetBrains Mono',monospace;font-size:9px;color:var(--text3);margin-left:5px">7k: ${d.week_change>0?'+':''}$${Math.abs(d.week_change).toFixed(0)}</span>`:'';
-
-    return`<div class="mtile ${m.cls}">
-      <span class="mico">${MLOGO[sym]||sym}</span>
-      <div class="msym">${sym} · ${mname(sym)}</div>
-
-      <!-- Asosiy narx: tanlangan birlikda -->
-      <div class="mp">$${isGram?gramUsd.toFixed(2):fmt(mainUsd,2)} <span class="ulbl">/${unitLbl}</span></div>
-
-      <!-- UZS narxi -->
-      <div class="muzs">${fmtFull(mainUzs)} <span style="opacity:.6">so'm/${unitLbl}</span></div>
-
-      <!-- Trend + 7 kun -->
-      <div style="margin:4px 0">${chgBadge}${wkBadge}</div>
-
-      <!-- Boshqa birlik (kichik, xira) -->
-      <div class="mgram">1${otherLbl} = $${isGram?fmt(otherUsd,2):gramUsd.toFixed(2)}</div>
-    </div>`;
-  }).join('');
+// UZS narxi har safar joriy USD kursi bilan hisoblanadi (1 unsiya uchun)
+function metalUZS(sym,amountOz=1){
+  const m=STATE.METALS[sym];
+  return m?.usd>0?m.usd*amountOz*usdRate():null;
 }
 
+function renderMetalsGrid(){
+  const grid=document.getElementById('mgrid');
+  if(!grid) return;
+  const rate=usdRate();
+  const isGram=STATE.METAL_UNIT==='g';
+  const tiles=Object.keys(MDATA).filter(sym=>STATE.METALS[sym]?.usd>0).map(sym=>{
+    const d=STATE.METALS[sym];
+    const chg=Number(d.change)||0;
+    const gramUsd=CalcCore.ozToGram(d.usd);
+    const mainUsd=isGram?gramUsd:d.usd;
+    const mainUzs=Math.round(mainUsd*rate);
+    const unitLbl=isGram?'g':'oz';
+    const otherLbl=isGram?'oz':'g';
+    const otherUsd=isGram?d.usd:gramUsd;
+    return`<div class="mtile ${MDATA[sym].cls}">
+      <span class="mico">${MLOGO[sym]||sym}</span>
+      <div class="msym">${sym} · ${esc(mname(sym))}</div>
+      <div class="mp">$${fmtFull(mainUsd,2)} <span class="ulbl">/${unitLbl}</span></div>
+      <div class="muzs">${fmtFull(mainUzs)} <span style="opacity:.6">so'm/${unitLbl}</span></div>
+      <div style="margin:4px 0"><span class="mch ${cl(chg)}">${ar(chg)} ${Math.abs(chg).toFixed(2)}%</span></div>
+      <div class="mgram">1${otherLbl} = $${fmtFull(otherUsd,2)}</div>
+    </div>`;
+  });
+  const stamp=STATE.METALS_UPDATED
+    ?`<div class="bn-stamp" style="grid-column:1/-1">Jahon narxi (USD/unsiya) · yangilangan: ${esc(_fmtStamp(STATE.METALS_UPDATED))}</div>`:'';
+  grid.innerHTML=tiles.join('')+stamp;
+}
 
 function renderMetals(){
-  document.getElementById('m-load').style.display='none';
-  document.getElementById('m-body').style.display='block';
+  const ld=document.getElementById('m-load'), body=document.getElementById('m-body');
+  if(!ld||!body) return;
+  const has=Object.keys(STATE.METALS).some(s=>STATE.METALS[s]?.usd>0);
+  if(!has){
+    // Backend skripti hali `metals` yozmagan bo'lsa — noto'g'ri raqam o'rniga ochiq xabar
+    body.style.display='none';
+    ld.style.display='';
+    ld.innerHTML=STATE.METALS_CHECKED
+      ?`<div class="bn-empty">🥇 Metall narxlari tez orada<br><span style="font-size:11px">Ma'lumot manbasi ulanmoqda</span></div>`
+      :`<div class="spinner"></div><div class="ltxt">Yuklanmoqda...</div>`;
+    return;
+  }
+  ld.style.display='none';
+  body.style.display='block';
   renderMetalsGrid();
 }
 
-
 // ── BANK STAVKALARI ──
+// Taxminiy yillik stavkalar (so'mdagi omonat/iste'mol krediti). Nomlar banks_data.json dagi
+// bank.uz yozilishiga mos (TBC Bank va Trastbank u ro'yxatda yo'q). UI'da sanasi ko'rsatiladi.
+// TODO: stavkalar bank saytlaridan tekshirilmagan — har chorakda yangilab, RATES_AS_OF ni o'zgartiring.
+const RATES_AS_OF='2026 holatiga';
 const DEP_BANKS=[
-  {name:'Anorbank',       dep:25.5, minAmt:500000},
-  {name:'TBC Bank',       dep:25,   minAmt:1000000},
-  {name:'Kapitalbank',    dep:24,   minAmt:1000000},
-  {name:'Davr Bank',      dep:24,   minAmt:500000},
-  {name:'Hamkorbank',     dep:23.5, minAmt:1000000},
-  {name:'Ipak Yo\'li',   dep:23,   minAmt:1000000},
-  {name:'Trustbank',      dep:23,   minAmt:500000},
-  {name:'Agrobank',       dep:22,   minAmt:500000},
-  {name:'Asaka Bank',     dep:22,   minAmt:1000000},
-  {name:'Xalq Banki',     dep:21,   minAmt:500000},
-  {name:'Ziraatbank',     dep:20,   minAmt:1000000},
-  {name:'Uzpromstroybank',dep:20,   minAmt:500000},
+  {name:'Anorbank',             dep:25.5, minAmt:500000},
+  {name:'TBC Bank',             dep:25,   minAmt:1000000},
+  {name:'Kapitalbank',          dep:24,   minAmt:1000000},
+  {name:'Davr bank',            dep:24,   minAmt:500000},
+  {name:'Hamkorbank',           dep:23.5, minAmt:1000000},
+  {name:'Ipak Yuli Bank',       dep:23,   minAmt:1000000},
+  {name:'Trastbank',            dep:23,   minAmt:500000},
+  {name:'Agrobank',             dep:22,   minAmt:500000},
+  {name:'Asakabank',            dep:22,   minAmt:1000000},
+  {name:'Xalq Banki',           dep:21,   minAmt:500000},
+  {name:'Ziraat Bank',          dep:20,   minAmt:1000000},
+  {name:'O‘zsanoatqurilishbank',dep:20,   minAmt:500000},
 ];
 const KRED_BANKS=[
-  {name:'Xalq Banki',     kred:22, max:500000000},
-  {name:'Agrobank',       kred:23, max:200000000},
-  {name:'Asaka Bank',     kred:24, max:300000000},
-  {name:'Uzpromstroybank',kred:24, max:200000000},
-  {name:'TBC Bank',       kred:25, max:150000000},
-  {name:'Ipak Yo\'li',   kred:25, max:200000000},
-  {name:'Kapitalbank',    kred:26, max:250000000},
-  {name:'Hamkorbank',     kred:26, max:200000000},
-  {name:'Davr Bank',      kred:27, max:100000000},
-  {name:'Trustbank',      kred:27, max:100000000},
-  {name:'Anorbank',       kred:28, max:150000000},
+  {name:'Xalq Banki',           kred:22, max:500000000},
+  {name:'Agrobank',             kred:23, max:200000000},
+  {name:'Asakabank',            kred:24, max:300000000},
+  {name:'O‘zsanoatqurilishbank',kred:24, max:200000000},
+  {name:'TBC Bank',             kred:25, max:150000000},
+  {name:'Ipak Yuli Bank',       kred:25, max:200000000},
+  {name:'Kapitalbank',          kred:26, max:250000000},
+  {name:'Hamkorbank',           kred:26, max:200000000},
+  {name:'Davr bank',            kred:27, max:100000000},
+  {name:'Trastbank',            kred:27, max:100000000},
+  {name:'Anorbank',             kred:28, max:150000000},
 ];
 
 // ── CURRENCY PICKER ──
@@ -1277,19 +1517,26 @@ const CPICK_GROUPS=[
 ];
 let _cpickTarget=null;
 
+// Bayroqlar o'z serverimizda (frontend/flags/*.svg): flagcdn noto'g'ri o'lchamlarda 404 qaytarib,
+// Chrome ularni ORB bilan bloklardi. Fayl topilmasa yoki kod noma'lum bo'lsa — valyuta kodi
+// yozilgan neytral belgi (bo'sh joy yoki singan rasm qolmaydi).
+function _flagFallback(code){
+  return `<span class="flag-fb" aria-hidden="true">${esc(String(code||'').slice(0,4))}</span>`;
+}
+// onerror: rasm o'rniga kod yozilgan belgi (textContent — HTML sifatida talqin qilinmaydi)
+const _FLAG_ONERROR=`var s=document.createElement('span');s.className='flag-fb';s.textContent=this.dataset.code||'';this.replaceWith(s)`;
 function _flagImg(code,w=28,h=19){
   const iso=FL[code];
-  if(!iso) return '🏳';
-  return `<img src="https://flagcdn.com/h${h*2}/${iso}.png" width="${w}" height="${h}" style="border-radius:3px;object-fit:cover;display:inline-block;vertical-align:middle" loading="lazy" onerror="this.style.display='none'">`;
+  if(!iso) return _flagFallback(code);
+  return `<img src="flags/${iso}.svg" width="${w}" height="${h}" alt="" data-code="${attr(code)}" style="border-radius:3px;object-fit:cover;display:inline-block;vertical-align:middle" onerror="${_FLAG_ONERROR}">`;
 }
 function _cpickIcoHTML(code,size=24){
   if(FL[code]){
-    const w=Math.round(size*1.35),h=Math.round(size*.9);
-    return `<img src="https://flagcdn.com/h${h*2}/${FL[code]}.png" width="${w}" height="${h}" style="border-radius:4px;object-fit:cover;display:block" loading="lazy" onerror="this.style.display='none'">`;
+    return `<img src="flags/${FL[code]}.svg" width="${size}" height="${size}" alt="" data-code="${attr(code)}" style="border-radius:50%;object-fit:cover;display:block" onerror="${_FLAG_ONERROR}">`;
   }
-  if(CLOGO[code]) return `<img src="${CLOGO[code]}" style="width:${size}px;height:${size}px;border-radius:50%;object-fit:cover" onerror="this.outerHTML='<span style=font-size:${Math.round(size*.8)}px>₿</span>'">`;
+  if(CLOGO[code]) return `<img src="${CLOGO[code]}" alt="" data-code="${attr(code)}" style="width:${size}px;height:${size}px;border-radius:50%;object-fit:cover" onerror="${_FLAG_ONERROR}">`;
   if(MLOGO[code]) return `<span class="msvg" style="width:${size}px;height:${size}px;display:inline-flex">${MLOGO[code]}</span>`;
-  return `<span style="font-size:${Math.round(size*.8)}px">💰</span>`;
+  return _flagFallback(code);
 }
 
 function _cpickSetDisplay(which, code){
@@ -1317,6 +1564,7 @@ function openCpick(which){
   }).join('');
   document.getElementById('cpickOverlay').classList.add('on');
   document.getElementById('cpickPanel').classList.add('on');
+  pushBack(closeCpick,'cpick');
 }
 
 function selectCpick(code){
@@ -1333,6 +1581,7 @@ function closeCpick(){
   document.getElementById('cpickOverlay').classList.remove('on');
   document.getElementById('cpickPanel').classList.remove('on');
   _cpickTarget=null;
+  popBack('cpick');
 }
 
 // ── CALCULATOR ──
@@ -1347,20 +1596,17 @@ function doSwap(){
   haptic('impact','medium');
   doCalc();
 }
-function toUZS(a,c){
-  if(c==='UZS')return a;
-  if(STATE.CBU[c])return a*STATE.CBU[c].rate;
-  if(STATE.CRYPTO[c])return a*STATE.CRYPTO[c].uzs;
-  if(STATE.METALS[c])return a*STATE.METALS[c].uzs;
+// 1 birlik necha so'm — barcha kurslar joriy holatdan, render paytida (F11: kripto/metall UZS "muzlamaydi")
+function rateUZS(c){
+  if(c==='UZS') return 1;
+  if(STATE.CBU[c]?.rate>0) return STATE.CBU[c].rate;
+  if(STATE.CRYPTO[c]?.usd>0) return STATE.CRYPTO[c].usd*usdRate();
+  if(STATE.METALS[c]?.usd>0) return metalUZS(c);
   return null;
 }
-function frUZS(a,c){
-  if(c==='UZS')return a;
-  if(STATE.CBU[c])return a/STATE.CBU[c].rate;
-  if(STATE.CRYPTO[c])return a/STATE.CRYPTO[c].uzs;
-  if(STATE.METALS[c])return a/STATE.METALS[c].uzs;
-  return null;
-}
+function toUZS(a,c){return CalcCore.toUZS(a,c,rateUZS);}
+function frUZS(a,c){return CalcCore.fromUZS(a,c,rateUZS);}
+const _CRYPTO_CODES=new Set(['BTC','ETH','USDT','TON','SOL','BNB']);
 function doCalc(){
   const a   = parseFloat(document.getElementById('amt').value)||0;
   const f   = document.getElementById('fc').value;
@@ -1381,19 +1627,18 @@ function doCalc(){
     if(rateEl) rateEl.textContent=`1 ${f} = 1 ${t}`;
     return;
   }
-  const uzs=toUZS(a,f);
-  if(!uzs){
-    if(toEl) toEl.textContent='Ma\'lumot kutilmoqda...';
-    if(rateEl) rateEl.textContent='Kurs yuklanmoqda';
-    return;
-  }
-  const cv=frUZS(uzs,t);
+  const cv=CalcCore.convert(a,f,t,rateUZS);
   if(cv===null){
-    if(toEl) toEl.textContent='Ma\'lumot kutilmoqda...';
+    // Kripto kursi hali olinmagan — kripto paneli ochilmagan bo'lsa ham bir marta yuklaymiz
+    const needCrypto=[f,t].some(c=>_CRYPTO_CODES.has(c))&&!Object.keys(STATE.CRYPTO).length;
+    if(needCrypto) ensureCrypto().then(ok=>{if(ok) doCalc();});
+    const noMetal=[f,t].some(c=>c in MDATA)&&!Object.keys(STATE.METALS).length&&STATE.METALS_CHECKED;
+    if(toEl) toEl.textContent=noMetal?'Metall narxi hozircha yo\'q':'Ma\'lumot kutilmoqda...';
+    if(rateEl) rateEl.textContent=noMetal?'':'Kurs yuklanmoqda';
     return;
   }
   const dp = cv<0.0001?8:cv<1?4:t==='UZS'?0:2;
-  const r1 = frUZS(toUZS(1,f),t);
+  const r1 = CalcCore.convert(1,f,t,rateUZS);
   if(fromEl) fromEl.textContent=`${fmtFull(a,2)} ${f} =`;
   if(toEl)   toEl.textContent=`${fmtFull(cv,dp)} ${t}`;
   if(rateEl) rateEl.textContent=r1!=null?`1 ${f} = ${r1<0.0001?r1.toFixed(8):fmtFull(r1,t==='UZS'?0:4)} ${t}`:'';
@@ -1403,40 +1648,26 @@ function doCalc(){
 function toggleSchedule(){
   const el=document.getElementById('kSchedule');
   const btn=document.getElementById('schedBtn');
-  if(el.style.display==='none'){
-    el.style.display='block';
-    btn.textContent='📅 To\'lov jadvali ▲';
-    renderSchedule();
-  }else{
-    el.style.display='none';
-    btn.textContent='📅 To\'lov jadvali ▼';
-  }
+  const opening=el.style.display==='none';
+  el.style.display=opening?'block':'none';
+  const txt=document.getElementById('schedBtnTxt')||btn;
+  txt.textContent=`To'lov jadvali ${opening?'▲':'▼'}`;
+  if(opening) renderSchedule();
 }
 function renderSchedule(){
-  const P=parseFloat(document.getElementById('kAmt').value)||0;
-  const n=parseFloat(document.getElementById('kMonth').value)||0;
-  const rY=parseFloat(document.getElementById('kRate').value)||0;
-  if(!P||!n||!rY) return;
-  const r=rY/100/12;
-  const pow=Math.pow(1+r,n);
-  const monthly=Math.round(r===0?P/n:P*(r*pow)/(pow-1));
-  let balance=P;
-  const maxRows=Math.min(n,24);
-  let rows='';
-  for(let i=1;i<=maxRows;i++){
-    const interest_pay=Math.min(balance*r,monthly);
-    const principal_pay=Math.max(0,monthly-interest_pay);
-    balance=Math.max(0,balance-principal_pay);
-    rows+=`<tr>
-      <td style="color:var(--text3)">${i}</td>
-      <td>${fmtFull(Math.round(monthly))}</td>
-      <td style="color:var(--text2)">${fmtFull(Math.round(principal_pay))}</td>
-      <td style="color:var(--red)">${fmtFull(Math.round(interest_pay))}</td>
-      <td style="color:var(--text3)">${fmtFull(Math.round(balance))}</td>
-    </tr>`;
-  }
+  const res=_kreditCalc();
+  const box=document.getElementById('kSchedule');
+  if(!res||!box){if(box) box.innerHTML='';return;}
+  const n=res.schedule.length;
+  const rows=res.schedule.slice(0,24).map(x=>`<tr>
+      <td style="color:var(--text3)">${x.month}</td>
+      <td>${fmtFull(Math.round(x.payment))}</td>
+      <td style="color:var(--text2)">${fmtFull(Math.round(x.principal))}</td>
+      <td style="color:var(--red)">${fmtFull(Math.round(x.interest))}</td>
+      <td style="color:var(--text3)">${fmtFull(Math.round(x.balance))}</td>
+    </tr>`).join('');
   const note=n>24?`<div style="text-align:center;color:var(--text3);font-size:10px;padding:6px">... va yana ${n-24} oy</div>`:'';
-  document.getElementById('kSchedule').innerHTML=`
+  box.innerHTML=`
     <table class="bank-table" style="font-size:10px">
       <thead><tr>
         <th>Oy</th><th>To'lov</th><th>Asosiy</th><th style="color:var(--red)">Foiz</th><th>Qoldiq</th>
@@ -1456,8 +1687,13 @@ function setCalcMode(mode){
     const el=document.getElementById('calc-'+m);
     if(el) el.style.display=m===mode?'block':'none';
   });
-  document.querySelectorAll('.ctab').forEach((b,i)=>{
-    b.classList.toggle('on',ALL_CALC_MODES[i]===mode);
+  // Tugma data-mode atributi bo'yicha yoritiladi — ALL_CALC_MODES tartibi tugmalar
+  // tartibidan farq qilgani uchun oldin 9 rejimdan 6 tasida noto'g'ri tab yonardi
+  document.querySelectorAll('.ctab[data-mode]').forEach(b=>{
+    const on=b.dataset.mode===mode;
+    b.classList.toggle('on',on);
+    b.setAttribute('aria-pressed',String(on));
+    if(on) b.scrollIntoView?.({block:'nearest',inline:'nearest'});
   });
   const badge=document.getElementById('calcModeBadge');
   if(badge) badge.textContent=CALC_MODE_LABELS[mode]||mode;
@@ -1473,85 +1709,129 @@ function setCalcMode(mode){
 }
 function kqa(id,v){
   document.getElementById(id).value=v;
-  if(id.startsWith('k'))doKredit();
-  else if(id.startsWith('d'))doDepozit();
-  else if(id.startsWith('g'))doGoal();
+  // Oldin 'sdAmt'/'skMonth' tezkor tugmalari doMaosh ni chaqirardi — prefiks bo'yicha aniq yo'naltiramiz
+  if(id.startsWith('sd')) doStavkaDep();
+  else if(id.startsWith('sk')) doStavkaKred();
+  else if(id.startsWith('k')) doKredit();
+  else if(id.startsWith('d')) doDepozit();
+  else if(id.startsWith('g')) doGoal();
   else doMaosh();
 }
 
+// Input qiymati: bo'sh/noto'g'ri bo'lsa NaN (0 bilan adashtirmaslik uchun)
+const _num=id=>{const v=document.getElementById(id)?.value;return v===''||v==null?NaN:Number(v);};
+function _setText(id,txt){const el=document.getElementById(id);if(el) el.textContent=txt;}
+function _calcErr(id,msg){
+  const el=document.getElementById(id);
+  if(!el) return;
+  el.textContent=msg||'';
+  el.style.display=msg?'block':'none';
+}
+
 // ── KREDIT KALKULYATORI ──
+let kreditType=localStorage.getItem('bn_kred_type')==='differential'?'differential':'annuity';
+function setKreditType(type){
+  haptic('select');
+  kreditType=type==='differential'?'differential':'annuity';
+  try{localStorage.setItem('bn_kred_type',kreditType);}catch(_){}
+  doKredit();
+}
+// Formadagi qiymatlardan natija (yoki null). Butun oy va 0% stavka (muddatli to'lov) qo'llab-quvvatlanadi.
+function _kreditCalc(){
+  const args={principal:_num('kAmt'),months:_num('kMonth'),annualRate:_num('kRate')};
+  if(!(args.annualRate>=0)) args.annualRate=NaN;
+  return kreditType==='differential'?CalcCore.loanDifferential(args):CalcCore.loanAnnuity(args);
+}
 function doKredit(){
-  const P=parseFloat(document.getElementById('kAmt').value)||0;
-  const n=parseFloat(document.getElementById('kMonth').value)||0;
-  const rY=parseFloat(document.getElementById('kRate').value)||0;
   const res=document.getElementById('kRes');
-  if(P<=0||n<=0||rY<=0||n>600||rY>300){res.classList.remove('on');return}
-  const r=rY/100/12;
-  const pow=Math.pow(1+r,n);
-  if(!isFinite(pow)){res.classList.remove('on');return}
-  const monthlyExact=r===0?P/n:P*(r*pow)/(pow-1);
-  const monthly=Math.round(monthlyExact);  // yaxlitlangan oylik to'lov
-  const total=monthly*n;                   // aynan shu raqam * oy soni
-  const interest=total-P;
-  const pct=((interest/P)*100).toFixed(1);
-  document.getElementById('kMonthly').textContent=fmtFull(monthly)+' so\'m';
-  document.getElementById('kTotal').textContent=fmtFull(total)+' so\'m';
-  document.getElementById('kInterest').textContent=fmtFull(interest)+' so\'m';
-  document.getElementById('kPct').textContent=pct+'%';
+  document.getElementById('kType-ann')?.classList.toggle('on',kreditType==='annuity');
+  document.getElementById('kType-diff')?.classList.toggle('on',kreditType==='differential');
+  const n=_num('kMonth');
+  const r=_kreditCalc();
+  if(!r){
+    res.classList.remove('on');
+    _calcErr('kErr',
+      Number.isFinite(n)&&n>0&&!Number.isInteger(n)?'Muddat butun oylarda bo\'lishi kerak (masalan 12, 24, 36)':
+      n>600?'Muddat 600 oydan oshmasin':
+      _num('kRate')>300?'Foiz stavkasi juda katta':'');
+    return;
+  }
+  _calcErr('kErr','');
+  const isDiff=r.type==='differential';
+  _setText('kMonthlyLbl',isDiff?'Birinchi oy → oxirgi oy to\'lovi':(r.interest===0?'Oylik to\'lov (0% muddatli to\'lov)':'Oylik annuitet to\'lovi'));
+  _setText('kMonthly',isDiff
+    ?`${fmtFull(Math.round(r.first))} → ${fmtFull(Math.round(r.last))} so'm`
+    :fmtFull(Math.round(r.monthly))+' so\'m');
+  _setText('kTotal',fmtFull(Math.round(r.total))+' so\'m');
+  _setText('kInterest',fmtFull(Math.round(r.interest))+' so\'m');
+  _setText('kPct',(r.interest/_num('kAmt')*100).toFixed(1)+'%');
   res.classList.add('on');
   if(document.getElementById('kSchedule').style.display!=='none') renderSchedule();
 }
 
 // ── DEPOZIT KALKULYATORI ──
+// Kapitalizatsiya sozlamasi depozit va depozit-taqqoslash uchun umumiy — ikkala tab bir xil natija bersin
+let depCapitalize=localStorage.getItem('bn_dep_cap')!=='0';
+function setDepCapitalize(on){
+  haptic('select');
+  depCapitalize=!!on;
+  try{localStorage.setItem('bn_dep_cap',depCapitalize?'1':'0');}catch(_){}
+  doDepozit();
+  doStavkaDep();
+}
+function _syncCapToggles(){
+  document.querySelectorAll('[data-cap]').forEach(b=>b.classList.toggle('on',(b.dataset.cap==='1')===depCapitalize));
+}
 function doDepozit(){
-  const P=parseFloat(document.getElementById('dAmt').value)||0;
-  const n=parseFloat(document.getElementById('dMonth').value)||0;
-  const rY=parseFloat(document.getElementById('dRate').value)||0;
+  _syncCapToggles();
   const res=document.getElementById('dRes');
-  if(P<=0||n<=0||rY<=0||n>600||rY>300){res.classList.remove('on');return}
-  const r=rY/100/12;
-  const A=P*Math.pow(1+r,n);
-  if(!isFinite(A)){res.classList.remove('on');return}
-  const profit=A-P;
-  const effRate=((A/P-1)*100).toFixed(2);
-  document.getElementById('dProfit').textContent='+'+fmtFull(Math.round(profit))+' so\'m';
-  document.getElementById('dTotal').textContent=fmtFull(Math.round(A))+' so\'m';
-  document.getElementById('dEff').textContent=effRate+'%';
+  const n=_num('dMonth');
+  const r=CalcCore.deposit({principal:_num('dAmt'),months:n,annualRate:_num('dRate'),capitalize:depCapitalize});
+  if(!r){
+    res.classList.remove('on');
+    _calcErr('dErr',Number.isFinite(n)&&n>0&&!Number.isInteger(n)?'Muddat butun oylarda bo\'lishi kerak':'');
+    return;
+  }
+  _calcErr('dErr','');
+  _setText('dProfit','+'+fmtFull(Math.round(r.profit))+' so\'m');
+  _setText('dTotal',fmtFull(Math.round(r.total))+' so\'m');
+  // Haqiqiy yillik daromadlilik: (A/P)^(12/n) − 1 (oldin butun muddatdagi o'sish ko'rsatilardi)
+  _setText('dEff',(r.effectiveAnnual*100).toFixed(2)+'%');
+  _setText('dGrowth',((r.total/_num('dAmt')-1)*100).toFixed(2)+'%');
   res.classList.add('on');
 }
 
 // ── MAOSH KALKULYATORI ──
+// Soliq: 12% JShDS; INPS 0,1% shu 12% ning ICHIDAN ajratiladi (ustiga qo'shilmaydi) → qo'lga 88%.
+// Stavkalar va eng kam ish haqi calc-core.js dagi TAX_CONFIG da (sanasi bilan).
 function doMaosh(){
-  const a=parseFloat(document.getElementById('mAmt').value)||0;
+  const a=_num('mAmt');
   const cur=document.getElementById('mCur').value;
   const res=document.getElementById('mRes');
-  if(a<=0){res.classList.remove('on');return}
-  let uzs=0;
-  if(cur==='UZS') uzs=a;
-  else if(STATE.CBU[cur]) uzs=a*STATE.CBU[cur].rate;
-  else if(STATE.USD_UZS&&cur==='USD') uzs=a*STATE.USD_UZS;
-  else{res.classList.remove('on');return}
+  const cfg=CalcCore.TAX_CONFIG;
+  const uzs=a>0?toUZS(a,cur):null;
+  const s=uzs?CalcCore.salaryNet(uzs,cfg):null;
+  if(!s){res.classList.remove('on');document.getElementById('mWarn').style.display='none';return}
 
-  // Soliq hisob-kitobi (UZS da)
-  const soliq=Math.round(uzs*0.12);   // 12% daromad solig'i
-  const inps=Math.round(uzs*0.08);    // 8% INPS (xodim ulushi)
-  const netto=Math.round(uzs-soliq-inps); // qo'lga tegadigan
-
-  const usdRate=STATE.CBU.USD?.rate||STATE.USD_UZS||0;
+  const r0=v=>fmtFull(Math.round(v));
   const currRows=[];
-  if(cur!=='USD'&&usdRate) currRows.push(['🇺🇸 Dollar',fmtFull(netto/usdRate,2)+' $']);
-  if(cur!=='EUR'&&STATE.CBU.EUR) currRows.push(['🇪🇺 Euro',fmtFull(netto/STATE.CBU.EUR.rate,2)+' €']);
+  const usd=rateUZS('USD'), eur=rateUZS('EUR');
+  if(cur!=='USD'&&usd) currRows.push(['🇺🇸 Dollar',fmtFull(s.net/usd,2)+' $']);
+  if(cur!=='EUR'&&eur) currRows.push(['🇪🇺 Euro',fmtFull(s.net/eur,2)+' €']);
 
-  document.getElementById('mNetto').textContent=fmtFull(netto)+' so\'m';
-  document.getElementById('mTax').textContent='−'+fmtFull(soliq)+' so\'m';
-  document.getElementById('mInps').textContent='−'+fmtFull(inps)+' so\'m';
-  document.getElementById('mBrutto').textContent=fmtFull(Math.round(uzs))+' so\'m';
+  _setText('mNetto',r0(s.net)+' so\'m');
+  _setText('mTax','−'+r0(s.incomeTax)+' so\'m');
+  _setText('mInps',r0(s.inpsPart)+' so\'m');
+  _setText('mBrutto',r0(s.gross)+' so\'m');
   document.getElementById('mCurrRows').innerHTML=currRows.map(([k,v])=>`<div class="krow2"><span class="kk">${k}</span><span class="kv">${v}</span></div>`).join('');
-  document.getElementById('mYearly').textContent=fmtFull(netto*12)+' so\'m';
-  document.getElementById('mDaily').textContent=fmtFull(Math.round(netto/21))+' so\'m';
-  // Minimal ish haqi ogohlantirish (2025: 980 000 so'm)
+  _setText('mYearly',r0(s.yearly)+' so\'m');
+  _setText('mDaily',r0(s.perDay)+' so\'m');
+  _setText('mTaxNote',`Stavkalar ${cfg.asOf} holatiga: daromad solig'i ${cfg.ndfl*100}%, shundan INPS ${(cfg.inps*100).toFixed(1)}% (shaxsiy pensiya hisobvarag'iga). Ish beruvchi to'laydigan ijtimoiy soliq maoshdan ushlanmaydi.`);
   const warnEl=document.getElementById('mWarn');
-  if(warnEl) warnEl.style.display=uzs<980000?'flex':'none';
+  if(warnEl){
+    warnEl.style.display=s.belowMinWage?'flex':'none';
+    _setText('mWarnTxt',`Eng kam ish haqidan past (${fmtFull(cfg.minWage)} so'm, ${cfg.minWageAsOf.split('-').reverse().join('.')} dan)`);
+  }
   res.classList.add('on');
 }
 
@@ -1596,7 +1876,8 @@ function renderTrendSignal(){
     const pct=sig.change7;
     const isUp=pct>=0;
     const barW=Math.min(Math.abs(pct)/maxAbs*100,100);
-    const color=isUp?'var(--red)':'var(--green)'; // up=USD costs more=bad for buyers
+    // Butun ilovada bir xil konventsiya: kurs o'sdi — yashil, tushdi — qizil (+/- belgisi ham bor)
+    const color=isUp?'var(--green)':'var(--red)';
     return`<div class="trend-row">
       <span class="trend-cur">${c}</span>
       <div class="trend-bar-bg">
@@ -1646,13 +1927,14 @@ function shareRates(){
   haptic('impact','medium');
   _buildShareCard();
   document.getElementById('shareOverlay').classList.add('open');
-  showBackButton(()=>closeShareModal());
+  pushBack(()=>closeShareModal(),'shareModal');
 }
 
 function closeShareModal(e){
   if(e&&e.target!==document.getElementById('shareOverlay')) return;
   document.getElementById('shareOverlay').classList.remove('open');
-  hideBackButton();
+  // Kalit bilan: kalitsiz popBack() ustidagi BOSHQA sheetni stekdan olib tashlardi
+  popBack('shareModal');
 }
 
 function _buildShareCard(){
@@ -1704,7 +1986,7 @@ function _buildShareCard(){
       </div>
       <div class="sc-row">
         <span class="sc-lbl">🥇 1 gramm</span>
-        <span class="sc-val">${fmtFull(Math.round(g.gram*STATE.USD_UZS))} <span style="opacity:.5;font-size:10px">so'm</span></span>
+        <span class="sc-val">${fmtFull(Math.round(CalcCore.ozToGram(g.usd)*usdRate()))} <span style="opacity:.5;font-size:10px">so'm</span></span>
       </div>`;
   }else goldEl.style.display='none';
 
@@ -1725,10 +2007,10 @@ function _buildShareText(){
   const t=now.toLocaleTimeString('uz-UZ',{hour:'2-digit',minute:'2-digit'});
   let txt=`🏦 BANK NEWS · Valyuta Kurslari\n📅 ${d} · ${t}\n`;
   txt+=`${'─'.repeat(30)}\n`;
-  txt+=`🏛 Markaziy Bank (STATE.CBU)\n`;
+  txt+=`🏛 Markaziy Bank (CBU)\n`;
   if(STATE.CBU.USD) txt+=`🇺🇸 USD  ${fmtFull(STATE.CBU.USD.rate)} so'm\n`;
   if(STATE.CBU.EUR) txt+=`🇪🇺 EUR  ${fmtFull(STATE.CBU.EUR.rate)} so'm\n`;
-  if(STATE.CBU.RUB) txt+=`🇷🇺 RUB  ${STATE.CBU.RUB.rate.toFixed(2)} so'm\n`;
+  if(STATE.CBU.RUB) txt+=`🇷🇺 RUB  ${fmtFull(STATE.CBU.RUB.rate,2)} so'm\n`;
   if(P2P.buy?.[0]||P2P.sell?.[0]){
     txt+=`${'─'.repeat(30)}\n💱 P2P Bozor (USDT/UZS)\n`;
     if(P2P.buy?.[0]) txt+=`💚 Olish: ${fmtFull(P2P.buy[0].price,0)} so'm\n`;
@@ -1746,14 +2028,23 @@ function _buildShareText(){
   return txt;
 }
 
-async function doShareCopy(){
-  haptic('notify','success');
-  const text=_buildShareText();
+// Matnni nusxalash + qisqa toast. alert()/tg.showPopup ishlatilmaydi: Telegram ichida modal oyna
+// bezovta qiladi, brauzerda esa telegram-web-app.js yuklangani uchun showPopup jim xato berardi.
+async function copyText(text,okMsg='✅ Nusxalandi'){
   try{
     await navigator.clipboard.writeText(text);
-    if(tg) tg.showPopup({message:'✅ Nusxalandi! Telegram yoki boshqa joyga joylashtiring.',buttons:[{type:'ok'}]});
-    else alert('✅ Nusxalandi!');
-  }catch(_){}
+    haptic('notify','success');
+    showToast(okMsg);
+    return true;
+  }catch(_){
+    haptic('notify','error');
+    showToast('Nusxalab bo\'lmadi',{kind:'warn'});
+    return false;
+  }
+}
+
+function doShareCopy(){
+  return copyText(_buildShareText(),'✅ Nusxalandi — Telegram yoki boshqa joyga joylashtiring');
 }
 
 function doShareTelegram(){
@@ -1765,17 +2056,11 @@ function doShareTelegram(){
 }
 
 // ── COPY RESULT ──
-async function copyResult(){
-  haptic('notify','success');
+function copyResult(){
   const from=document.getElementById('resfrom').textContent;
   const to=document.getElementById('resto').textContent;
   const rate=document.getElementById('resrate').textContent;
-  const text=`${from} → ${to}\n${rate}`;
-  try{
-    if(navigator.clipboard) await navigator.clipboard.writeText(text);
-    if(tg) tg.showPopup({message:'✅ Nusxalandi!',buttons:[{type:'ok'}]});
-    else alert('✅ Nusxalandi!');
-  }catch(_){}
+  return copyText(`${from} → ${to}\n${rate}`);
 }
 
 // ── BANK CALCULATOR BOTTOM SHEET ──
@@ -1783,39 +2068,42 @@ let _bsBank={name:'',buy:0,sell:0};
 let _bsDir='buy';   // 'buy' = foydalanuvchi sotadi | 'sell' = foydalanuvchi oladi
 let _bsSwapped=false; // false = valyuta→UZS, true = UZS→valyuta
 
+// Panellar: har biri o'z yopish funksiyasini orqaga-stekka qo'shadi (ichma-ich ochilganda ham to'g'ri qaytadi)
 function openMetalsPanel(){
   haptic('impact','light');
   document.getElementById('metalsPanel').classList.add('open');
-  if(Object.keys(STATE.METALS).length) renderMetals();
-  else loadMetals();
-  showBackButton(()=>closeMetalsPanel());
+  loadMetals(); // ma'lumot banks_data.json da — kerak bo'lsa bir marta olinadi
+  pushBack(closeMetalsPanel,'metalsPanel');
 }
 function closeMetalsPanel(){
   document.getElementById('metalsPanel').classList.remove('open');
-  hideBackButton();
+  popBack('metalsPanel');
 }
+// Kripto va P2P faqat panel ochilganda yuklanadi (F14); 2 daqiqadan eski bo'lsa yangilanadi
 function openCryptoPanel(){
   haptic('impact','light');
   document.getElementById('cryptoPanel').classList.add('open');
+  const fresh=t=>t&&Date.now()-t<2*60*1000;
   if(Object.keys(STATE.CRYPTO).length) renderCrypto();
-  else loadCrypto();
-  if(Object.keys(P2P).length) renderP2P();
-  else loadP2P();
-  showBackButton(()=>closeCryptoPanel());
+  if(!fresh(STATE.CRYPTO_AT)) loadCrypto();
+  if(P2P.buy?.length||P2P.sell?.length) renderP2P();
+  if(!fresh(P2P.updated)) loadP2P();
+  pushBack(closeCryptoPanel,'cryptoPanel');
 }
 function closeCryptoPanel(){
   document.getElementById('cryptoPanel').classList.remove('open');
-  hideBackButton();
+  if(document.getElementById('cdPanel')?.classList.contains('open')) closeCryptoDetail();
+  popBack('cryptoPanel');
 }
 function openBankListPanel(){
   haptic('impact','light');
   document.getElementById('bankListPanel').classList.add('open');
   renderBankTable();
-  showBackButton(()=>closeBankListPanel());
+  pushBack(closeBankListPanel,'bankListPanel');
 }
 function closeBankListPanel(){
   document.getElementById('bankListPanel').classList.remove('open');
-  hideBackButton();
+  popBack('bankListPanel');
 }
 function openBankCalc(name,buy,sell){
   haptic('impact','medium');
@@ -1834,14 +2122,14 @@ function openBankCalc(name,buy,sell){
   document.getElementById('bsOverlay').classList.add('open');
   document.getElementById('bsPanel').classList.add('open');
   document.getElementById('bsAmt').focus();
-  showBackButton(()=>closeBankCalc());
+  pushBack(closeBankCalc,'bankCalc');
 }
 
 function closeBankCalc(){
   haptic('impact','soft');
   document.getElementById('bsOverlay').classList.remove('open');
   document.getElementById('bsPanel').classList.remove('open');
-  hideBackButton();
+  popBack('bankCalc');
 }
 
 function setBsDir(dir){
@@ -1925,29 +2213,24 @@ async function copyBsResult(){
     const res=amt*rate;
     resText=`${fmtFull(amt,dec)} ${cur} → ${fmtFull(Math.round(res))} so'm`;
   }
-  const text=`${bankName} | ${dirLbl} kursi: ${fmtFull(rate,dec)} so'm\n${resText}`;
-  try{
-    await navigator.clipboard.writeText(text);
-    if(tg?.showPopup) tg.showPopup({message:'✅ Nusxalandi!',buttons:[{type:'ok'}]});
-    else alert('✅ Nusxalandi!');
-  }catch(_){}
+  return copyText(`${bankName} | ${dirLbl} kursi: ${fmtFull(rate,dec)} so'm\n${resText}`);
 }
 
 function sendToCalc(){
-  // Valyuta kalkulyatoriga shu kursni uzatadi
+  // Summa va yo'nalish valyuta kalkulyatoriga o'tadi (u CBU kursi bilan hisoblaydi).
+  // Teskari rejimda (UZS → valyuta) summa so'mda — oldin u valyuta summasi deb olinardi.
   const amt=parseFloat(document.getElementById('bsAmt').value)||1;
-  const isBuy=_bsDir==='buy';
-  const rate=isBuy?_bsBank.buy:_bsBank.sell;
+  const [from,to]=_bsSwapped?['UZS',STATE.BANK_CUR]:[STATE.BANK_CUR,'UZS'];
   closeBankCalc();
-  goTab(2);
+  goTab('calc');
   setCalcMode('valyuta');
   requestAnimationFrame(()=>requestAnimationFrame(()=>{
     const amtEl=document.getElementById('amt');
     const fcEl=document.getElementById('fc');
     const tcEl=document.getElementById('tc');
     if(amtEl) amtEl.value=amt;
-    if(fcEl){fcEl.value=STATE.BANK_CUR;_cpickSetDisplay('fc',STATE.BANK_CUR);}
-    if(tcEl){tcEl.value='UZS';_cpickSetDisplay('tc','UZS');}
+    if(fcEl){fcEl.value=from;_cpickSetDisplay('fc',from);}
+    if(tcEl){tcEl.value=to;_cpickSetDisplay('tc',to);}
     doCalc();
   }));
 }
@@ -1964,7 +2247,11 @@ let _portChartInst=null;
 
 function renderPortChart(items){
   const wrap=document.getElementById('portChartWrap');
-  if(!wrap||typeof Chart==='undefined') return;
+  if(!wrap) return;
+  if(typeof Chart==='undefined'){
+    ensureChartJs().then(()=>renderPortChart(items)).catch(()=>{});
+    return;
+  }
 
   const data=items.filter(it=>it.val>0);
   if(data.length<2){wrap.style.display='none';return;}
@@ -2004,8 +2291,9 @@ function renderPortChart(items){
       cutout:'70%',
       plugins:{legend:{display:false},tooltip:{
         callbacks:{label:c=>`${c.label}: ${((c.raw/total)*100).toFixed(1)}%`},
-        backgroundColor:'var(--card2)',titleColor:'var(--text)',bodyColor:'var(--text2)',
-        borderColor:'var(--border)',borderWidth:1
+        // Canvas 'var(--x)' ni tushunmaydi — haqiqiy rang qiymatlari (chartColors)
+        backgroundColor:chartColors().tooltipBg,titleColor:chartColors().text,bodyColor:chartColors().text2,
+        borderColor:chartColors().border,borderWidth:1
       }},
       animation:{duration:500},
     }
@@ -2017,59 +2305,79 @@ function renderPortChart(items){
 // ══════════════════════════════════════════
 let _geoPos=null;
 
+// Joylashuv (F16): Telegram LocationManager bo'lsa — init → getLocation; bo'lmasa brauzer geolokatsiyasi.
+// Har qanday holatda 12 s ichida natija yoki xato holati ko'rsatiladi (oldin cheksiz aylanardi).
+let _geoSeq=0;
 function openGeoSheet(){
   haptic('impact','medium');
   document.getElementById('geoOverlay').classList.add('open');
   document.getElementById('geoSheet').classList.add('open');
-  document.getElementById('geoStatus').textContent='Joylashuv aniqlanmoqda...';
-  document.getElementById('geoList').innerHTML=`<div style="padding:24px;text-align:center;color:var(--text3);font-size:12px">
-    <div style="font-size:28px;margin-bottom:8px">📡</div>Joylashuvingiz aniqlanmoqda...
-  </div>`;
-  showBackButton(()=>closeGeoSheet());
+  pushBack(closeGeoSheet,'geoSheet');
 
   if(_geoPos){
     _renderGeoList(_geoPos.lat,_geoPos.lng);
     return;
   }
+  document.getElementById('geoStatus').textContent='Joylashuv aniqlanmoqda...';
+  document.getElementById('geoList').innerHTML=`<div style="padding:24px;text-align:center;color:var(--text3);font-size:12px">
+    <div style="font-size:28px;margin-bottom:8px">📡</div>Joylashuvingiz aniqlanmoqda...
+  </div>`;
 
-  // Telegram LocationManager bilan sinab ko'rish (yangi API)
-  if(tg?.LocationManager?.isInited!==false){
-    try{
-      tg?.LocationManager?.getLocation(loc=>{
-        if(loc?.latitude){
-          _geoPos={lat:loc.latitude,lng:loc.longitude};
-          _renderGeoList(_geoPos.lat,_geoPos.lng);
-        }else _tryBrowserGeo();
-      });
-      return;
-    }catch(_){}
-  }
-  _tryBrowserGeo();
+  const seq=++_geoSeq;
+  let timer=null;
+  // Faqat shu so'rovning birinchi javobi qabul qilinadi; sheet yopilsa yoki vaqt tugasa — e'tiborsiz
+  const once=fn=>(...a)=>{if(seq!==_geoSeq) return;_geoSeq++;clearTimeout(timer);fn(...a);};
+  const onPos=once((lat,lng)=>{_geoPos={lat,lng};_renderGeoList(lat,lng);});
+  const onFail=once((msg,canSettings)=>_geoNoLocation(msg,canSettings));
+  timer=setTimeout(()=>onFail('Joylashuvni aniqlash uzoq davom etdi'),12000);
+  _geoViaTelegram(onPos,()=>_geoViaBrowser(onPos,onFail),onFail);
 }
 
-function _tryBrowserGeo(){
-  if(!navigator.geolocation){
-    _geoNoLocation();
-    return;
-  }
+function _geoViaTelegram(onPos,fallback,onFail){
+  const lm=tg?.LocationManager;
+  if(!lm||typeof lm.init!=='function'||typeof lm.getLocation!=='function'){fallback();return;}
+  const ask=()=>{
+    if(!lm.isLocationAvailable){fallback();return;}
+    try{
+      lm.getLocation(loc=>{
+        if(loc&&typeof loc.latitude==='number') onPos(loc.latitude,loc.longitude);
+        else if(lm.isAccessRequested&&!lm.isAccessGranted) onFail('Telegram\'da joylashuvga ruxsat berilmagan',true);
+        else fallback();
+      });
+    }catch(_){fallback();}
+  };
+  try{
+    if(lm.isInited) ask(); else lm.init(ask);
+  }catch(_){fallback();}
+}
+
+function _geoViaBrowser(onPos,onFail){
+  if(!navigator.geolocation){onFail('Qurilma joylashuvni aniqlay olmaydi');return;}
   navigator.geolocation.getCurrentPosition(
-    pos=>{
-      _geoPos={lat:pos.coords.latitude,lng:pos.coords.longitude};
-      _renderGeoList(_geoPos.lat,_geoPos.lng);
-    },
-    _=>_geoNoLocation(),
-    {timeout:8000,maximumAge:60000}
+    pos=>onPos(pos.coords.latitude,pos.coords.longitude),
+    err=>onFail(err?.code===1?'Joylashuvga ruxsat berilmadi':'Joylashuv aniqlanmadi'),
+    {timeout:9000,maximumAge:60000}
   );
 }
 
-function _geoNoLocation(){
-  document.getElementById('geoStatus').textContent='Joylashuv aniqlanmadi';
-  document.getElementById('geoList').innerHTML=`<div style="padding:20px;text-align:center;color:var(--text3);font-size:12px">
+function _geoNoLocation(msg='Joylashuv aniqlanmadi',canOpenSettings){
+  const lm=tg?.LocationManager;
+  const settingsBtn=(canOpenSettings||(lm?.isAccessRequested&&!lm?.isAccessGranted))&&typeof lm?.openSettings==='function'
+    ?`<button class="bn-retry" data-geo-settings>⚙️ Ruxsat sozlamalari</button>`:'';
+  document.getElementById('geoStatus').textContent=msg;
+  document.getElementById('geoList').innerHTML=`<div class="bn-empty">
     <div style="font-size:28px;margin-bottom:8px">📵</div>
-    Joylashuvga ruxsat berilmadi.<br>Quyida bankni qo'lda qidiring.
+    ${esc(msg)}.<br>Quyidagi eng yaxshi kursli banklarni xaritada ochishingiz mumkin.
+    <div style="display:flex;gap:8px;justify-content:center;flex-wrap:wrap">
+      <button class="bn-retry" data-geo-retry>↻ Qayta urinish</button>${settingsBtn}
+    </div>
   </div>
   ${_geoTopBanksHtml(null,null)}`;
 }
+document.addEventListener('click',e=>{
+  if(e.target.closest?.('[data-geo-retry]')){_geoPos=null;closeGeoSheet();openGeoSheet();}
+  if(e.target.closest?.('[data-geo-settings]')){try{tg.LocationManager.openSettings();}catch(_){}}
+});
 
 function _renderGeoList(lat,lng){
   document.getElementById('geoStatus').textContent=`📍 ${lat.toFixed(4)}, ${lng.toFixed(4)}`;
@@ -2077,7 +2385,7 @@ function _renderGeoList(lat,lng){
 }
 
 function _geoTopBanksHtml(lat,lng){
-  const rows=STATE.BANK_RATES[STATE.BANK_CUR]||[];
+  const rows=(STATE.BANK_RATES[STATE.BANK_CUR]||[]).filter(b=>b.buy>0&&b.sell>0);
   if(!rows.length) return`<div style="padding:20px;text-align:center;color:var(--text3);font-size:12px">Bank ma'lumotlari yo'q</div>`;
 
   const sorted=[...rows].sort((a,b)=>b.buy-a.buy);
@@ -2085,19 +2393,18 @@ function _geoTopBanksHtml(lat,lng){
   const topSell=[...rows].sort((a,b)=>a.sell-b.sell)[0];
   const dec=STATE.BANK_CUR==='RUB'?2:0;
 
-  const mapsUrl=(name,la,lo)=>{
-    const q=encodeURIComponent(name+' bank Toshkent');
-    return la?`https://www.google.com/maps/search/${q}/@${la},${lo},14z`
-             :`https://www.google.com/maps/search/${q}`;
-  };
+  // Shahar qattiq yozilmaydi: koordinata bo'lsa — shu atrofda, bo'lmasa butun O'zbekiston bo'yicha
+  const mapsUrl=(name,la,lo)=>la!=null
+    ?`https://www.google.com/maps/search/${encodeURIComponent(name+' bank')}/@${la.toFixed(5)},${lo.toFixed(5)},14z`
+    :`https://www.google.com/maps/search/${encodeURIComponent(name+" bank O'zbekiston")}`;
 
   const makeRow=(bank,tag,tagColor)=>`
-    <div class="geo-map-btn" onclick="window.open('${mapsUrl(bank.name,lat,lng)}','_blank')">
+    <div class="geo-map-btn" data-ext-url="${attr(mapsUrl(bank.name,lat,lng))}" role="link" tabindex="0">
       <div class="geo-map-ico">🏦</div>
       <div style="flex:1">
-        <div class="geo-map-name">${bank.name}</div>
+        <div class="geo-map-name">${esc(bank.name)}</div>
         <div class="geo-map-sub">
-          <span style="color:${tagColor};font-weight:700">${tag}</span> &nbsp;·&nbsp;
+          ${tag?`<span style="color:${tagColor};font-weight:700">${tag}</span> &nbsp;·&nbsp;`:''}
           Sotib olish: <b>${fmtFull(bank.buy,dec)}</b> &nbsp;·&nbsp;
           Sotish: <b>${fmtFull(bank.sell,dec)}</b>
         </div>
@@ -2105,7 +2412,7 @@ function _geoTopBanksHtml(lat,lng){
       <div class="geo-map-arr">↗</div>
     </div>`;
 
-  let html=`<div style="padding:10px 18px 4px;font-size:10px;color:var(--text3);text-transform:uppercase;letter-spacing:1px">${STATE.BANK_CUR} — Eng yaxshi kurslar</div>`;
+  let html=`<div style="padding:10px 18px 4px;font-size:10px;color:var(--text3);text-transform:uppercase;letter-spacing:1px">${esc(STATE.BANK_CUR)} — Eng yaxshi kurslar</div>`;
   html+=makeRow(topBuy,'💚 Eng yuqori sotib olish','var(--green)');
   if(topSell.name!==topBuy.name)
     html+=makeRow(topSell,'💛 Eng arzon sotish','var(--gold)');
@@ -2121,26 +2428,24 @@ function _geoTopBanksHtml(lat,lng){
 
 function closeGeoSheet(){
   haptic('impact','soft');
+  _geoSeq++; // kutilayotgan joylashuv javobi endi chizilmaydi
   document.getElementById('geoOverlay').classList.remove('open');
   document.getElementById('geoSheet').classList.remove('open');
-  hideBackButton();
+  popBack('geoSheet');
 }
+
 
 // ── BANK COPY ──
 async function copyBankRate(name,buy,sell){
   const dec=STATE.BANK_CUR==='RUB'?2:0;
   const buyLbl=STATE.LANG==='ru'?'Покупка':STATE.LANG==='en'?'Buy':'Sotib olish';
   const sellLbl=STATE.LANG==='ru'?'Продажа':STATE.LANG==='en'?'Sell':'Sotish';
-  const text=`${name} (${STATE.BANK_CUR})\n${buyLbl}: ${fmtFull(buy,dec)} so'm\n${sellLbl}: ${fmtFull(sell,dec)} so'm`;
-  try{
-    if(navigator.clipboard) await navigator.clipboard.writeText(text);
-    if(tg) tg.showPopup({message:`📋 ${name} nusxalandi!`,buttons:[{type:'ok'}]});
-    else alert(`📋 Nusxalandi!`);
-  }catch(_){}
+  return copyText(`${name} (${STATE.BANK_CUR})\n${buyLbl}: ${fmtFull(buy,dec)} so'm\n${sellLbl}: ${fmtFull(sell,dec)} so'm`,`📋 ${name} nusxalandi`);
 }
 
 // ── CHART ──
 let chartInst=null,chartCur='USD',chartHistory=[];
+window.__BN_SET_HISTORY=history=>{chartHistory=Array.isArray(history)?history:[];};
 
 function updateChartSummary(){
   const el=document.getElementById('chartSummary');
@@ -2153,7 +2458,7 @@ function updateChartSummary(){
   const up=diff>=0;
   const col=up?'var(--green)':'var(--red)';
   el2.innerHTML=`<span style="color:${col}">${up?'▲':'▼'} ${Math.abs(pct)}%</span>`;
-  el.innerHTML=`<span style="color:${col}">${up?'▲':'▼'} ${Math.abs(diff).toFixed(0)} so'm</span> &nbsp;·&nbsp; ${fmtFull(Math.round(first))} → ${fmtFull(Math.round(last))} &nbsp;<span style="opacity:.5">(${chartHistory.length} kun)</span>`;
+  el.innerHTML=`<span style="color:${col}">${up?'▲':'▼'} ${fmtFull(Math.abs(diff),0)} so'm</span> &nbsp;·&nbsp; ${fmtFull(Math.round(first))} → ${fmtFull(Math.round(last))} &nbsp;<span style="opacity:.5">(${chartHistory.length} kun)</span>`;
 }
 
 function renderChartFromHistory(){
@@ -2171,32 +2476,35 @@ function renderChartFromHistory(){
 }
 
 function renderChart(){
-  if(!chartHistory.length||typeof Chart==='undefined') return;
+  if(!chartHistory.length) return;
+  if(typeof Chart==='undefined'){
+    ensureChartJs().then(renderChart).catch(()=>{});
+    return;
+  }
   const labels=chartHistory.map(h=>h.date.slice(5).replace('-','.'));
   const data=chartHistory.map(h=>h[chartCur]||null);
   const ctx=document.getElementById('rateChart')?.getContext('2d');
   if(!ctx) return;
   if(chartInst){chartInst.destroy();chartInst=null;}
-  const dark=STATE.THEME==='dark';
-  const gridColor=dark?'rgba(255,255,255,0.04)':'rgba(0,0,0,0.05)';
-  const tickColor=dark?'#6e8aac':'#8090a8';
+  // Ranglar SAMARALI mavzudan (STATE.THEME==='system' + qorong'i bo'lsa ham to'g'ri) — chartColors()
+  const C=chartColors();
   chartInst=new Chart(ctx,{
     type:'line',
-    data:{labels,datasets:[{data,borderColor:'#d4a843',
-      backgroundColor:'rgba(212,168,67,0.08)',borderWidth:2,
-      pointRadius:data.length<=15?3:1,pointBackgroundColor:'#d4a843',
+    data:{labels,datasets:[{data,borderColor:C.accent,
+      backgroundColor:C.accentFill,borderWidth:2,
+      pointRadius:data.length<=15?3:1,pointBackgroundColor:C.accent,
       fill:true,tension:0.35,spanGaps:true}]},
     options:{responsive:true,maintainAspectRatio:false,
       plugins:{legend:{display:false},tooltip:{
         callbacks:{label:c=>fmtFull(c.raw,2)+' so\'m'},
-        backgroundColor:dark?'#1a2133':'#fff',
-        titleColor:dark?'#e2eaf8':'#0d1a30',
-        bodyColor:dark?'#aab8c8':'#4a6080',
-        borderColor:dark?'#1f2d42':'#dde4f0',borderWidth:1
+        backgroundColor:C.tooltipBg,
+        titleColor:C.text,
+        bodyColor:C.text2,
+        borderColor:C.border,borderWidth:1
       }},
       scales:{
-        x:{ticks:{color:tickColor,font:{size:9},maxTicksLimit:8},grid:{color:gridColor}},
-        y:{ticks:{color:tickColor,font:{size:9},callback:v=>fmtFull(v)},grid:{color:gridColor}},
+        x:{ticks:{color:C.tick,font:{size:11},maxTicksLimit:8},grid:{color:C.grid}},
+        y:{ticks:{color:C.tick,font:{size:11},callback:v=>fmtFull(v)},grid:{color:C.grid}},
       }
     }
   });
@@ -2236,37 +2544,67 @@ function _forceShowUI(){
     }
   }
 }
-async function loadAll(){
-  haptic('impact','medium');
+// Startda faqat asosiy ma'lumot (CBU + banks_data.json, metallar ham shu JSON da).
+// Kripto va P2P faqat ularning paneli ochilganda yuklanadi (F14).
+// Bir vaqtda faqat bitta yangilash — tugmani ketma-ket bosish so'rovlarni ko'paytirmaydi (F20).
+let _loadAllReq=null,_lastRefresh=0;
+function loadAll({silent=false}={}){
+  if(_loadAllReq) return _loadAllReq;
+  if(!silent) haptic('impact','medium');
   const btn=document.getElementById('refBtn');
-  btn.classList.add('spin');
-  // Cache bor bo'lsa — yashirin yangilaymiz (spinner ko'rsatilmaydi)
-  const hasCache=Object.keys(STATE.CBU).length>0;
-  if(!hasCache){
+  btn?.classList.add('spin');
+  if(!Object.keys(STATE.CBU).length){
     document.getElementById('v-load').style.display='flex';
     document.getElementById('v-body').style.display='none';
-    // Maksimum 6 soniyada majburan UI ko'rsat
-    setTimeout(_forceShowUI, 6000);
+    // Tarmoq juda sekin bo'lsa ham 8 s dan keyin UI ko'rsatiladi
+    setTimeout(_forceShowUI,8000);
   }
-  await Promise.all([loadCBU(),loadCrypto(),loadMetals()]);
-  loadP2P();
-  btn.classList.remove('spin');
-  doCalc();
+  _loadAllReq=(async()=>{
+    const ok=await loadCBU({force:true});
+    if(!ok&&!silent) showToast('Yangilab bo\'lmadi — internetni tekshiring',{kind:'warn'});
+    const cryptoOpen=document.getElementById('cryptoPanel')?.classList.contains('open');
+    if(cryptoOpen){loadCrypto();loadP2P();}
+    if(document.getElementById('metalsPanel')?.classList.contains('open')) renderMetals();
+    doCalc();
+  })().finally(()=>{
+    btn?.classList.remove('spin');
+    _lastRefresh=Date.now();
+    _loadAllReq=null;
+  });
+  return _loadAllReq;
+}
+
+// Bir nechta tasdiqlash oynasi uchun: Telegram ichida tg.showConfirm, aks holda confirm()
+function confirmDialog(message){
+  return new Promise(resolve=>{
+    if(tgSupports('6.2')&&tg.showConfirm){
+      try{tg.showConfirm(message,ok=>resolve(!!ok));return;}catch(_){}
+    }
+    resolve(window.confirm(message));
+  });
 }
 
 // ══════════════════════════════════════════
 // ── PORTFEL KUZATUVI ──
 // ══════════════════════════════════════════
-let PORTFOLIO=JSON.parse(localStorage.getItem('bn_portfolio')||'[]');
+// Server/eski versiyadan kelgan noto'g'ri yozuvlar UI ni buzmasin
+function _sanitizePortfolio(arr){
+  if(!Array.isArray(arr)) return [];
+  return arr.map((p,i)=>({
+    id:Number.isFinite(Number(p?.id))?Number(p.id):Date.now()+i,
+    sym:String(p?.sym||'').toUpperCase().replace(/[^A-Z0-9]/g,'').slice(0,10),
+    amt:Number(p?.amt)||0,
+    buyPrice:Number(p?.buyPrice)||0,
+  })).filter(p=>p.sym&&p.amt>0);
+}
+let PORTFOLIO=(()=>{try{return _sanitizePortfolio(JSON.parse(localStorage.getItem('bn_portfolio')||'[]'));}catch(_){return [];}})();
 
-function savePort(){localStorage.setItem('bn_portfolio',JSON.stringify(PORTFOLIO));}
+function savePort(){try{localStorage.setItem('bn_portfolio',JSON.stringify(PORTFOLIO));}catch(_){}}
 
+// 1 birlik narxi joriy kurslardan (kripto/metall uchun ham render paytida)
 function portSymUZS(sym,amt){
-  if(sym==='UZS') return amt;
-  if(STATE.CBU[sym]) return amt*STATE.CBU[sym].rate;
-  if(STATE.CRYPTO[sym]) return amt*STATE.CRYPTO[sym].uzs;
-  if(STATE.METALS[sym]) return amt*STATE.METALS[sym].uzs;
-  return null;
+  const r=rateUZS(sym);
+  return r?amt*r:null;
 }
 const PORT_FLAGS={USD:'🇺🇸',EUR:'🇪🇺',RUB:'🇷🇺',GBP:'🇬🇧',CNY:'🇨🇳',KZT:'🇰🇿',BTC:'₿',ETH:'⟠',USDT:'💵',TON:'💎',SOL:'◎',XAU:'🥇'};
 
@@ -2283,24 +2621,25 @@ function renderPortfolio(){
     listEl.innerHTML=`<div class="port-empty"><div class="port-empty-ico">💼</div>Hozircha aktiv yo'q.<br>Yuqoridagi tugmani bosing va birinchi aktivingizni qo'shing.</div>`;
     return;
   }
+  // Portfelda kripto bo'lsa, kurs uchun bir marta yuklab qayta chizamiz
+  if(PORTFOLIO.some(p=>_CRYPTO_CODES.has(p.sym))&&!Object.keys(STATE.CRYPTO).length)
+    ensureCrypto().then(ok=>{if(ok) renderPortfolio();});
 
-  let totalUZS=0, allKnown=true;
+  let totalUZS=0;
   const items=PORTFOLIO.map(p=>{
-    const val=portSymUZS(p.sym, p.amt);
-    if(val===null||val===undefined) allKnown=false;
-    else totalUZS+=val;
+    const val=portSymUZS(p.sym,p.amt);
+    if(val!==null) totalUZS+=val;
     let pnlHtml='';
-    if(p.buyPrice&&p.buyPrice>0&&val!==null){
+    if(p.buyPrice>0&&val!==null){
       const boughtUZS=p.amt*p.buyPrice;
       const diff=val-boughtUZS;
       const pct=((diff/boughtUZS)*100).toFixed(2);
-      const cls=diff>=0?'up':'dn';
-      pnlHtml=`<div class="port-pnl ${cls}">${diff>=0?'▲':'▼'} ${Math.abs(pct)}% (${diff>=0?'+':''}${fmtFull(Math.round(diff))} so'm)</div>`;
+      pnlHtml=`<div class="port-pnl ${diff>=0?'up':'dn'}">${diff>=0?'▲':'▼'} ${Math.abs(pct)}% (${diff>=0?'+':''}${fmtFull(Math.round(diff))} so'm)</div>`;
     }
     return {p,val,pnlHtml};
   });
 
-  const usdVal=STATE.CBU.USD?.rate||STATE.USD_UZS;
+  const usdVal=usdRate();
   totalEl.innerHTML=`<div class="port-total">
     <div class="port-total-lbl">Jami portfel qiymati</div>
     <div class="port-total-val">${fmtFull(Math.round(totalUZS))} <span style="font-size:14px;opacity:.7">so'm</span></div>
@@ -2312,19 +2651,23 @@ function renderPortfolio(){
       <div class="port-il">
         <div style="font-size:22px;width:36px;text-align:center">${PORT_FLAGS[p.sym]||'💱'}</div>
         <div>
-          <div class="port-sym">${p.sym}</div>
-          <div class="port-amt">${fmtFull(p.amt,p.amt<1?6:2)} ${p.sym}</div>
+          <div class="port-sym">${esc(p.sym)}</div>
+          <div class="port-amt">${fmtFull(p.amt,p.amt<1?6:2)} ${esc(p.sym)}</div>
         </div>
       </div>
       <div class="port-ir">
         <div class="port-val">${val!==null?fmtFull(Math.round(val))+' so\'m':'—'}</div>
         ${pnlHtml}
       </div>
-      <button class="port-del" onclick="deletePortAsset(${p.id})">×</button>
+      <button class="port-del" data-port-del="${p.id}" aria-label="${attr(p.sym)} ni o'chirish">×</button>
     </div>`).join('');
 
   renderPortChart(items);
 }
+document.addEventListener('click',e=>{
+  const b=e.target.closest?.('[data-port-del]');
+  if(b) deletePortAsset(Number(b.dataset.portDel));
+});
 
 function togglePortForm(){
   haptic('impact','medium');
@@ -2335,8 +2678,8 @@ function togglePortForm(){
     document.getElementById('pAmt').value='';
     document.getElementById('pBuy').value='';
     document.getElementById('pPreview').textContent='';
-    // BackButton: formni yopadi
-    showBackButton(()=>togglePortForm());
+    // Orqaga tugmasi formani yopadi (stekda — ota bo'lim tugmasi yo'qolmaydi)
+    pushBack(togglePortForm,'portForm');
     // MainButton: Saqlash
     if(tg?.MainButton){
       if(STATE._mbHandler){tg.MainButton.offClick(STATE._mbHandler);STATE._mbHandler=null;}
@@ -2346,8 +2689,9 @@ function togglePortForm(){
       tg.MainButton.onClick(STATE._mbHandler);
     }
   }else{
-    hideBackButton();
-    updateMainButton(4);
+    popBack('portForm');
+    setFormDirty('portForm',false);
+    updateMainButton('portfolio');
   }
 }
 
@@ -2364,21 +2708,25 @@ function savePortAsset(){
   const sym=document.getElementById('pSym').value;
   const amt=parseFloat(document.getElementById('pAmt').value)||0;
   const buyPrice=parseFloat(document.getElementById('pBuy').value)||0;
-  if(!amt||amt<=0){
+  if(!(amt>0)){
     haptic('notify','error');
-    if(tg)tg.showPopup({message:'Miqdorni kiriting!',buttons:[{type:'ok'}]});
+    showToast('Miqdorni kiriting',{kind:'warn'});
     return;
   }
   haptic('notify','success');
-  PORTFOLIO.push({id:Date.now(),sym,amt,buyPrice:buyPrice||0});
+  PORTFOLIO.push({id:Date.now(),sym,amt,buyPrice:buyPrice>0?buyPrice:0});
   savePort();
+  setFormDirty('portForm',false);
   togglePortForm();
   renderPortfolio();
 }
 
-function deletePortAsset(id){
+async function deletePortAsset(id){
+  const p=PORTFOLIO.find(x=>x.id===id);
+  if(!p) return;
   haptic('notify','warning');
-  PORTFOLIO=PORTFOLIO.filter(p=>p.id!==id);
+  if(!await confirmDialog(`${p.sym} (${fmtFull(p.amt,p.amt<1?6:2)}) portfeldan o'chirilsinmi?`)) return;
+  PORTFOLIO=PORTFOLIO.filter(x=>x.id!==id);
   savePort();
   renderPortfolio();
 }
@@ -2391,46 +2739,38 @@ function setBcDir(dir,btn){
   bcDir=dir;
   document.getElementById('bc-sell-btn').classList.toggle('on',dir==='sell');
   document.getElementById('bc-buy-btn').classList.toggle('on',dir==='buy');
-  const cur=document.getElementById('bcCur').value;
-  document.getElementById('bc-sell-btn').textContent=`📤 ${cur} Sotaman`;
-  document.getElementById('bc-buy-btn').textContent=`📥 ${cur} Sotib olaman`;
   doBankComp();
 }
 function bcqa(v){document.getElementById('bcAmt').value=v;doBankComp();}
 
+let _bcRowsView=[];
 function doBankComp(){
   const amt=parseFloat(document.getElementById('bcAmt').value)||0;
   const cur=document.getElementById('bcCur').value;
   const res=document.getElementById('bcResult');
-  // Update button labels
   document.getElementById('bc-sell-btn').textContent=`📤 ${cur} Sotaman`;
   document.getElementById('bc-buy-btn').textContent=`📥 ${cur} Sotib olaman`;
-  if(!amt||amt<=0){res.innerHTML='';return;}
-  const rows=STATE.BANK_RATES[cur]||[];
+  if(!(amt>0)){res.innerHTML='';return;}
+  const rows=(STATE.BANK_RATES[cur]||[]).filter(b=>(bcDir==='sell'?b.buy:b.sell)>0);
   if(!rows.length){res.innerHTML=`<div class="ltxt" style="padding:12px">⚠️ Bank kurslari yuklanmagan</div>`;return;}
 
   const selling=bcDir==='sell'; // Men sotaman = bank sotib oladi
-  const dec=cur==='RUB'?2:0;
-  const computed=rows.map(b=>{
-    const total=selling?Math.round(amt*b.buy):Math.round(amt*b.sell);
-    return{name:b.name,rate:selling?b.buy:b.sell,total};
-  }).sort((a,b)=>selling?b.total-a.total:a.total-b.total);
-
-  const best=computed[0].total;
-  const lbl=selling?'Olasiz (so\'m)':'To\'laysiz (so\'m)';
+  const computed=rows.map(b=>({bank:b,total:Math.round(amt*(selling?b.buy:b.sell))}))
+    .sort((a,b)=>selling?b.total-a.total:a.total-b.total);
+  _bcRowsView=computed.slice(0,10);
+  const worst=computed[computed.length-1].total;
   res.innerHTML=`
     <div style="font-size:9px;font-weight:700;color:var(--text3);text-transform:uppercase;letter-spacing:1px;padding:4px 0 8px">
       ${selling?'Eng ko\'p beradigan':'Eng kam oladigan'} bankdan boshlangan
     </div>
     <div class="bc-list card" style="margin:0">
-      ${computed.slice(0,10).map((b,i)=>{
-        const diff=selling?b.total-computed[computed.length-1].total:computed[computed.length-1].total-b.total;
-        const isBest=i===0;
-        return`<div class="bc-row" onclick="copyBankRate('${b.name.replace(/'/g,"\\'")}',${rows.find(r=>r.name===b.name)?.buy||0},${rows.find(r=>r.name===b.name)?.sell||0})">
-          <div class="bc-rank">${isBest?'⭐':`${i+1}`}</div>
-          <div class="bc-name">${b.name}</div>
+      ${_bcRowsView.map((x,i)=>{
+        const diff=selling?x.total-worst:worst-x.total;
+        return`<div class="bc-row" data-bc-idx="${i}" role="button" tabindex="0">
+          <div class="bc-rank">${i===0?'⭐':`${i+1}`}</div>
+          <div class="bc-name">${esc(x.bank.name)}</div>
           <div style="text-align:right">
-            <div class="bc-val" style="${isBest?'color:var(--green)':''}">${fmtFull(b.total)}</div>
+            <div class="bc-val" style="${i===0?'color:var(--green)':''}">${fmtFull(x.total)}</div>
             ${diff>0?`<div class="bc-diff">${selling?'+':'−'}${fmtFull(diff)}</div>`:''}
           </div>
         </div>`;
@@ -2438,6 +2778,11 @@ function doBankComp(){
     </div>
     <div style="font-size:10px;color:var(--text3);padding:8px 4px 0">💡 Bosib nusxalash mumkin</div>`;
 }
+document.addEventListener('click',e=>{
+  const r=e.target.closest?.('#bcResult [data-bc-idx]');
+  const x=r&&_bcRowsView[+r.dataset.bcIdx];
+  if(x) copyBankRate(x.bank.name,x.bank.buy,x.bank.sell);
+});
 
 // ══════════════════════════════════════════
 // ── MAQSAD REJALOVCHI ──
@@ -2448,23 +2793,21 @@ function doGoal(){
   const monthUZS=parseFloat(document.getElementById('gMonth').value)||0;
   const cur=document.getElementById('gCur').value;
   const res=document.getElementById('gRes');
-  if(!goal||goal<=0||!monthUZS||monthUZS<=0){res.classList.remove('on');return;}
+  const rate=rateUZS(cur);
+  if(!(goal>0)||!(monthUZS>0)||!rate){res.classList.remove('on');return;}
 
-  const rate=STATE.CBU[cur]?.rate||(cur==='UZS'?1:STATE.USD_UZS);
   const remain=Math.max(0,goal-now);
   const remainUZS=remain*rate;
   const monthsNeeded=Math.ceil(remainUZS/monthUZS);
-  const monthCurVal=(monthUZS/rate).toFixed(2);
 
   const fin=new Date();
   fin.setMonth(fin.getMonth()+monthsNeeded);
   const months=['Yanvar','Fevral','Mart','Aprel','May','Iyun','Iyul','Avgust','Sentabr','Oktabr','Noyabr','Dekabr'];
-  const dateStr=`${months[fin.getMonth()]} ${fin.getFullYear()}`;
 
-  document.getElementById('gMonths').textContent=`${monthsNeeded} oy`;
-  document.getElementById('gDate').textContent=dateStr;
-  document.getElementById('gMonthCur').textContent=`${monthCurVal} ${cur}`;
-  document.getElementById('gRemain').textContent=`${fmtFull(remain,2)} ${cur} (${fmtFull(Math.round(remainUZS))} so'm)`;
+  _setText('gMonths',`${monthsNeeded} oy`);
+  _setText('gDate',`${months[fin.getMonth()]} ${fin.getFullYear()}`);
+  _setText('gMonthCur',`${fmtFull(monthUZS/rate,2)} ${cur}`);
+  _setText('gRemain',`${fmtFull(remain,2)} ${cur} (${fmtFull(Math.round(remainUZS))} so'm)`);
   res.classList.add('on');
 }
 
@@ -2476,160 +2819,158 @@ function plFillCurrent(){
   const cur=document.getElementById('plCur').value;
   const val=portSymUZS(cur,1);
   if(val&&val>0) document.getElementById('plNowRate').value=Math.round(val);
+  else if(_CRYPTO_CODES.has(cur)) ensureCrypto().then(ok=>{if(ok&&document.getElementById('plCur').value===cur){plFillCurrent();doProfit();}});
 }
 function doProfit(){
   const amt=parseFloat(document.getElementById('plAmt').value)||0;
   const buyRate=parseFloat(document.getElementById('plBuyRate').value)||0;
   const nowRate=parseFloat(document.getElementById('plNowRate').value)||0;
   const res=document.getElementById('plRes');
-  if(!amt||amt<=0||!buyRate||!nowRate){res.classList.remove('on');return;}
+  if(!(amt>0)||!(buyRate>0)||!(nowRate>0)){res.classList.remove('on');return;}
   const startUZS=amt*buyRate;
   const nowUZS=amt*nowRate;
   const diff=nowUZS-startUZS;
   const pct=((diff/startUZS)*100).toFixed(2);
   const up=diff>=0;
   const cur=document.getElementById('plCur').value;
-  document.getElementById('plStart').textContent=fmtFull(Math.round(startUZS))+' so\'m';
-  document.getElementById('plNow').textContent=fmtFull(Math.round(nowUZS))+' so\'m';
-  document.getElementById('plPnlLbl').textContent=up?'Sof foyda':'Sof zarar';
+  _setText('plStart',fmtFull(Math.round(startUZS))+' so\'m');
+  _setText('plNow',fmtFull(Math.round(nowUZS))+' so\'m');
+  _setText('plPnlLbl',up?'Sof foyda':'Sof zarar');
   document.getElementById('plPnl').style.color=up?'var(--green)':'var(--red)';
-  document.getElementById('plPnl').textContent=(up?'+':'')+fmtFull(Math.round(diff))+' so\'m';
-  document.getElementById('plPct').textContent=(up?'+':'')+pct+'%';
+  _setText('plPnl',(up?'+':'')+fmtFull(Math.round(diff))+' so\'m');
+  _setText('plPct',(up?'+':'')+pct+'%');
   document.getElementById('plPct').style.color=up?'var(--green)':'var(--red)';
-  document.getElementById('plPer').textContent=fmtFull(Math.round(nowRate-buyRate))+' so\'m / '+cur;
+  _setText('plPer',fmtFull(Math.round(nowRate-buyRate))+' so\'m / '+cur);
   res.classList.add('on');
 }
 
 // ══════════════════════════════════════════
-// ── OFFLINE KESH ──
+// ── OFFLINE KESH (F17) ──
 // ══════════════════════════════════════════
+// Kesh muddati tugamaydi: tarmoq bo'lmasa eski ma'lumot "oxirgi yangilanish: …" belgisi bilan ko'rsatiladi.
+// Vaqt belgisi — ma'lumot TARMOQDAN olingan payt (keshdan qayta saqlash uni "yangi" qilib qo'ymaydi).
 function saveCache(){
   try{
-    if(Object.keys(STATE.CBU).length) localStorage.setItem('bn_cbu_c',JSON.stringify({d:STATE.CBU,t:Date.now()}));
-    if(Object.keys(STATE.BANK_RATES).length) localStorage.setItem('bn_bank_c',JSON.stringify({d:STATE.BANK_RATES,t:Date.now()}));
-    if(Object.keys(STATE.METALS).length) localStorage.setItem('bn_metals_c',JSON.stringify({d:STATE.METALS,t:Date.now()}));
-    if(chartHistory.length) localStorage.setItem('bn_hist_c',JSON.stringify({d:chartHistory,t:Date.now()}));
-    if(P2P.buy?.length||P2P.sell?.length) localStorage.setItem('bn_p2p_c',JSON.stringify({d:P2P,t:Date.now()}));
+    const t=STATE.FETCHED_AT;
+    const put=(k,d,extra={})=>localStorage.setItem(k,JSON.stringify({d,t,...extra}));
+    if(t){
+      if(Object.keys(STATE.CBU).length) put('bn_cbu_c',STATE.CBU);
+      if(Object.keys(STATE.BANK_RATES).length) put('bn_bank_c',STATE.BANK_RATES,{u:STATE.DATA_UPDATED||null});
+      if(Object.keys(STATE.METALS).length) put('bn_metals_c2',STATE.METALS,{u:STATE.METALS_UPDATED||null});
+      if(chartHistory.length) put('bn_hist_c',chartHistory);
+    }
+    if(P2P.buy?.length||P2P.sell?.length) localStorage.setItem('bn_p2p_c',JSON.stringify({d:P2P,t:P2P.updated||Date.now()}));
   }catch(_){}
 }
 function loadCache(){
-  const MAX=4*3600*1000; // 4 soat
-  const P2P_MAX=30*60*1000; // P2P uchun 30 daqiqa (tez o'zgaradi)
+  const read=k=>{try{const p=JSON.parse(localStorage.getItem(k)||'null');return p&&p.d?p:null;}catch(_){return null;}};
   try{
-    const c=localStorage.getItem('bn_cbu_c');
-    if(c){const p=JSON.parse(c);if(Date.now()-p.t<MAX){STATE.CBU=p.d;if(STATE.CBU.USD)STATE.USD_UZS=STATE.CBU.USD.rate;renderCBU();}}
-    const b=localStorage.getItem('bn_bank_c');
-    if(b){const p=JSON.parse(b);if(Date.now()-p.t<MAX){STATE.BANK_RATES=p.d;renderBankTable();}}
-    const m=localStorage.getItem('bn_metals_c');
-    if(m){const p=JSON.parse(m);if(Date.now()-p.t<MAX){STATE.METALS=p.d;renderMetals();}}
-    const h=localStorage.getItem('bn_hist_c');
-    if(h){const p=JSON.parse(h);if(Date.now()-p.t<MAX){chartHistory=p.d;renderChartFromHistory();updateChartSummary();if(Object.keys(STATE.CBU).length)renderCBU();}}
-    const p2=localStorage.getItem('bn_p2p_c');
-    if(p2){const p=JSON.parse(p2);if(Date.now()-p.t<P2P_MAX){P2P=p.d;renderP2P();}}
+    // Eski metall keshi Yahoo/CoinGecko'ning noto'g'ri narxlarini saqlagan bo'lishi mumkin — tashlaymiz
+    localStorage.removeItem('bn_metals_c');
+    const h=read('bn_hist_c');
+    if(h&&Array.isArray(h.d)) chartHistory=h.d;
+    const c=read('bn_cbu_c');
+    if(c){STATE.CBU=c.d;if(STATE.CBU.USD?.rate)STATE.USD_UZS=STATE.CBU.USD.rate;STATE.CACHE_TS=c.t;}
+    const b=read('bn_bank_c');
+    if(b){STATE.BANK_RATES=b.d;STATE.DATA_UPDATED=b.u||null;STATE.CACHE_TS=STATE.CACHE_TS||b.t;}
+    const m=read('bn_metals_c2');
+    if(m){STATE.METALS=m.d;STATE.METALS_UPDATED=m.u||null;}
+    const p2=read('bn_p2p_c');
+    if(p2&&(p2.d.buy?.length||p2.d.sell?.length)) P2P={...p2.d,updated:p2.d.updated||p2.t};
+    if(h) renderChartFromHistory();
+    if(Object.keys(STATE.CBU).length) renderCBU();
+    else if(Object.keys(STATE.BANK_RATES).length) renderBankTable();
   }catch(_){}
 }
 
+
 // ── INIT ──
 applyLang();
-// Telegram tema auto-sinxronlash (faqat Tizimli rejimda)
-if(tg){
-  tg.onEvent('themeChanged',()=>{
-    if(STATE.THEME==='system'){applyTheme();}
-    else if(!localStorage.getItem('bn_theme_manual')&&tg.colorScheme){
-      STATE.THEME=tg.colorScheme;applyTheme();
-    }
-  });
-}
+// Telegram/tizim mavzusi kuzatuvi — "MAVZU (THEME)" bo'limida (applyTheme yonida)
 loadCache();
 // Saqlangan STATE.BANK_CUR tab ni aktiv qilish
 (()=>{
   const tabs=document.querySelectorAll('#bankCurTabs .stab');
-  tabs.forEach(b=>b.classList.toggle('on',b.textContent===STATE.BANK_CUR));
+  // trim: tugma ichida bayroq rasmi va bo'sh joylar bor — aks holda hech biri yoritilmasdi
+  tabs.forEach(b=>b.classList.toggle('on',b.textContent.trim()===STATE.BANK_CUR));
   // Saqlangan STATE.METAL_UNIT ni qo'llash
   document.getElementById('utab-oz')?.classList.toggle('on',STATE.METAL_UNIT==='oz');
   document.getElementById('utab-g')?.classList.toggle('on',STATE.METAL_UNIT==='g');
 })();
-loadAll();
+loadAll({silent:true});
 
-// Har 5 daqiqada yashirin yangilash — faqat kerakli bo'limlar
-setInterval(async ()=>{
-  const tab=parseInt(document.querySelector('.nb.on,.nb-center.on')?.dataset?.tab??'0');
-  // Valyuta yoki asosiy tablar — CBU har doim yangilanadi
-  await loadBankRates();
-  if(tab===0||tab===2) await loadCBU();
-  if(tab===1||document.getElementById('cryptoPanel')?.classList.contains('open')) loadCrypto();
-  if(document.getElementById('metalsPanel')?.classList.contains('open')) loadMetals();
-  if(document.getElementById('cryptoPanel')?.classList.contains('open')) loadP2P();
-  if(tab===2) doCalc();
-}, 5*60*1000);
+// Yashirin yangilash (F14): har 5 daqiqada, lekin faqat ilova ko'rinib turganda.
+// Fon rejimida so'rov yuborilmaydi; qaytganda muddat o'tgan bo'lsa darhol yangilanadi.
+const REFRESH_MS=5*60*1000;
+function _refreshIfDue(){
+  if(document.hidden||_loadAllReq) return;
+  if(Date.now()-_lastRefresh>=REFRESH_MS) loadAll({silent:true});
+}
+setInterval(_refreshIfDue,60*1000);
+document.addEventListener('visibilitychange',_refreshIfDue);
+window.addEventListener('online',()=>{_lastRefresh=0;_refreshIfDue();});
+window.addEventListener('offline',()=>_setStaleBadge(true));
 
-// ══════════════════════════════════════════
-// ── FIREBASE AUTH ──
-// ══════════════════════════════════════════
-// Firebase config — Firebase Console dan oling:
-// console.firebase.google.com → Project settings → Web app → Config
-const _FB_CONFIG={
-  apiKey:"AIzaSyBPJqOEn-pYj0sWBF5izo-BY00X6eJlNNo",
-  authDomain:"banknews-c4bca.firebaseapp.com",
-  projectId:"banknews-c4bca",
-  storageBucket:"banknews-c4bca.firebasestorage.app",
-  messagingSenderId:"705101581122",
-  appId:"1:705101581122:web:e2b9405fbfc4182e5756db",
-  measurementId:"G-0N2LYBBBCN"
-};
-
-let _fbApp=null,_fbAuth=null,fbUser=null;
-
-function _initFB(){
-  if(_FB_CONFIG.apiKey==='YOUR_API_KEY') return false;
-  if(_fbApp) return true;
-  if(typeof firebase==='undefined'){console.error('Firebase SDK yuklanmadi!');return false;}
-  try{
-    _fbApp=firebase.initializeApp(_FB_CONFIG);
-    _fbAuth=firebase.auth();
-    _fbAuth.onAuthStateChanged(u=>{fbUser=u;_syncAuthUI();});
-    return true;
-  }catch(e){console.error('Firebase init xatosi:',e.code,e.message);return false;}
+// Avatar HTML: rasm faqat http(s) bo'lsa, aks holda bosh harf
+// Rasm yuklanmasa (Telegram userpic 404 bo'lishi mumkin) — bo'sh doira o'rniga bosh harf ko'rsatiladi
+const _AVATAR_ONERROR=`var d=document.createElement('div');d.className=this.dataset.ph||'';d.textContent=this.dataset.initial||'U';this.replaceWith(d)`;
+function _avatarHTML(u,cls,phCls){
+  const ph=safeUrl(u?.photo_url);
+  const initial=String(u?.name||'U').trim()[0]?.toUpperCase()||'U';
+  return ph?`<img class="${cls}" src="${attr(ph)}" alt="" referrerpolicy="no-referrer" data-ph="${attr(phCls)}" data-initial="${attr(initial)}" onerror="${_AVATAR_ONERROR}">`
+    :`<div class="${phCls}">${esc(initial)}</div>`;
 }
 
 function _syncAuthUI(){
   const btn=document.getElementById('authBtn');
   if(btn){
-    if(fbUser){
-      const ph=fbUser.photoURL;
-      const nm=(fbUser.displayName||fbUser.email||'U');
+    if(authUser){
       btn.classList.add('logged');
-      btn.innerHTML=ph?`<img src="${ph}" alt="">`:`<div class="auth-hdr-ph">${nm[0].toUpperCase()}</div>`;
+      btn.innerHTML=_avatarHTML(authUser,'','auth-hdr-ph');
     }else{
       btn.classList.remove('logged');
       btn.innerHTML='<svg width="16" height="16" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round"><circle cx="12" cy="8" r="4"/><path d="M4 20c0-4 3.6-7 8-7s8 3 8 7"/></svg>';
     }
   }
-  // Profil tab ochiq bo'lsa yangilash
+  // Ochiq bo'limlarni yangilash
+  if(document.getElementById('authModal')?.classList.contains('open')) _renderAuthContent();
   const s5=document.getElementById('s5');
   if(s5&&s5.classList.contains('on')) renderProfileTab();
+  _syncSozProfile();
 }
 
 function openAuthModal(){
-  if(!_initFB()){
-    console.warn('Firebase sozlanmagan — auth o\'tkazib yuborildi');
-    return;
-  }
+  haptic('impact','medium');
+  // Brauzerda tugma bosilishi bilan SDK yuklana boshlaydi — "Google bilan kirish" tezroq ochiladi
+  if(!IN_TG&&!authUser) loadFirebase().catch(()=>{});
   _renderAuthContent();
   document.getElementById('authOverlay').classList.add('open');
   document.getElementById('authModal').classList.add('open');
-  haptic('impact','medium');
+  pushBack(closeAuthModal,'authModal');
 }
 
 function closeAuthModal(){
   document.getElementById('authModal')?.classList.remove('open');
   document.getElementById('authOverlay')?.classList.remove('open');
+  popBack('authModal');
 }
 
 function _renderAuthContent(){
   const el=document.getElementById('authContent');
-  if(fbUser) el.innerHTML=_tplProfile();
+  if(!el) return;
+  if(authUser) el.innerHTML=_tplProfile();
+  else if(IN_TG) el.innerHTML=_tplTgRetry();
   else el.innerHTML=_tplLogin();
+}
+
+// Telegram ichida kirish amalga oshmagan holat (initDataUnsafe.user yo'q)
+function _tplTgRetry(){
+  return`<div class="auth-hdr">
+    <div class="auth-logo">✈️</div>
+    <div class="auth-title">Telegram orqali kirish</div>
+    <div class="auth-sub">${esc(STATE.AUTH_ERR||'Telegram ma\'lumotlari olinmadi')}</div>
+  </div>
+  <div class="auth-btns"><button class="auth-google" data-tg-relogin>↻ Qayta urinish</button></div>`;
 }
 
 function _tplLogin(){
@@ -2663,46 +3004,48 @@ function _tplLogin(){
       Apple bilan kiring
     </button>
   </div>
-  <div class="auth-note">Kirish orqali siz <span style="color:var(--gold2)">Maxfiylik siyosati</span>mizga rozilik bildirasiz</div>`;
+  <div class="auth-note">Telegram ichida ochsangiz, hisobingiz avtomatik ulanadi.<br>Kirish orqali siz <span style="color:var(--gold2)">Maxfiylik siyosati</span>mizga rozilik bildirasiz</div>`;
+}
+
+function _providerLabel(u){
+  return u.provider==='telegram'?'✈️ Telegram':u.provider==='apple.com'?'🍎 Apple':'🔵 Google';
 }
 
 function _tplProfile(){
-  const u=fbUser;
-  const nm=u.displayName||'Foydalanuvchi';
-  const portLen=PORTFOLIO.length;
+  const u=authUser;
   const T={
     uz:['Ogohlantirishlar','Sozlamalar','Chiqish'],
     ru:['Оповещения','Настройки','Выйти'],
     en:['Alerts','Settings','Sign out']
   };
   const [alertTx,settTx,outTx]=(T[STATE.LANG]||T.uz);
+  const sub=u.email||(u.username?'@'+u.username:_providerLabel(u));
   return`
   <div class="auth-profile">
-    ${u.photoURL
-      ?`<img class="auth-avatar" src="${u.photoURL}" alt="">`
-      :`<div class="auth-avatar-ph">${nm[0].toUpperCase()}</div>`}
-    <div class="auth-pname">${nm}</div>
-    <div class="auth-pemail">${u.email||''}</div>
+    ${_avatarHTML(u,'auth-avatar','auth-avatar-ph')}
+    <div class="auth-pname">${esc(u.name||'Foydalanuvchi')}</div>
+    <div class="auth-pemail">${esc(sub)}</div>
+    ${!u.verified&&STATE.AUTH_ERR?`<div class="bn-ai-note">Server bilan sinxronlash: ${esc(STATE.AUTH_ERR)}</div>`:''}
   </div>
   <div class="auth-stats">
     <div class="auth-stat">
-      <div class="auth-stat-v">${portLen}</div>
+      <div class="auth-stat-v">${PORTFOLIO.length}</div>
       <div class="auth-stat-l">Portfel</div>
     </div>
     <div class="auth-stat">
-      <div class="auth-stat-v" id="alertCount">0</div>
+      <div class="auth-stat-v" id="alertCount">${_userAlerts.length}</div>
       <div class="auth-stat-l">${alertTx}</div>
     </div>
   </div>
   <div class="auth-menu">
-    <div class="auth-menu-item" onclick="openAlerts()">
+    <div class="auth-menu-item" onclick="openAlerts()" role="button" tabindex="0">
       <div class="auth-menu-left">
         <div class="auth-menu-ico" style="background:rgba(0,214,143,.12)">🔔</div>
         ${alertTx}
       </div>
       <span class="auth-menu-arr">›</span>
     </div>
-    <div class="auth-menu-item" onclick="closeAuthModal()">
+    <div class="auth-menu-item" onclick="closeAuthModal()" role="button" tabindex="0">
       <div class="auth-menu-left">
         <div class="auth-menu-ico" style="background:rgba(212,168,67,.12)">⚙️</div>
         ${settTx}
@@ -2710,64 +3053,73 @@ function _tplProfile(){
       <span class="auth-menu-arr">›</span>
     </div>
   </div>
-  <button class="auth-signout" onclick="doSignOut()">
+  ${u.provider==='telegram'?'':`<button class="auth-signout" onclick="doSignOut()">
     <svg width="14" height="14" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2.5"><path d="M9 21H5a2 2 0 0 1-2-2V5a2 2 0 0 1 2-2h4"/><polyline points="16 17 21 12 16 7"/><line x1="21" y1="12" x2="9" y2="12"/></svg>
     ${outTx}
-  </button>`;
+  </button>`}`;
 }
 
-async function signInGoogle(){
-  if(!_fbAuth) return;
+// Firebase popup; brauzer popupni bloklasa — redirect
+async function _fbSignIn(makeProvider){
+  if(IN_TG) return; // Telegram ichida Google OAuth ishlamaydi — u yerda avtomatik kirish bor
   try{
-    const pr=new firebase.auth.GoogleAuthProvider();
-    pr.setCustomParameters({prompt:'select_account'});
-    await _fbAuth.signInWithPopup(pr);
+    showToast('Kirish oynasi ochilmoqda...',{id:'auth',ms:4000});
+    await loadFirebase();
+    const pr=makeProvider();
+    try{await _fbAuth.signInWithPopup(pr);}
+    catch(e){
+      if(e.code==='auth/popup-blocked'||e.code==='auth/operation-not-supported-in-this-environment'){await _fbAuth.signInWithRedirect(pr);return;}
+      throw e;
+    }
+    hideToast('auth');
     closeAuthModal();
     haptic('notify','success');
-    const msg=STATE.LANG==='ru'?'✅ Вы успешно вошли!':STATE.LANG==='en'?'✅ Signed in!':'✅ Muvaffaqiyatli kirdingiz!';
-    if(tg) tg.showPopup({message:msg,buttons:[{type:'ok'}]});
-    else alert(msg);
+    showToast(STATE.LANG==='ru'?'✅ Вы успешно вошли!':STATE.LANG==='en'?'✅ Signed in!':'✅ Muvaffaqiyatli kirdingiz!');
   }catch(e){
-    if(e.code!=='auth/popup-closed-by-user') alert('Xato: '+e.message);
+    hideToast('auth');
+    if(e.code==='auth/popup-closed-by-user'||e.code==='auth/cancelled-popup-request') return;
+    // Firebase xato matni foydalanuvchiga ko'rsatilmaydi — qisqa o'zbekcha xabar
+    showToast(e instanceof NetError?e.message:'Kirish amalga oshmadi. Qayta urinib ko\'ring',{kind:'warn',ms:4000});
   }
 }
-
-async function signInApple(){
-  if(!_fbAuth) return;
-  try{
-    const pr=new firebase.auth.OAuthProvider('apple.com');
-    pr.addScope('email');pr.addScope('name');
-    await _fbAuth.signInWithPopup(pr);
-    closeAuthModal();
-    haptic('notify','success');
-    const msg=STATE.LANG==='ru'?'✅ Вы успешно вошли!':STATE.LANG==='en'?'✅ Signed in!':'✅ Muvaffaqiyatli kirdingiz!';
-    if(tg) tg.showPopup({message:msg,buttons:[{type:'ok'}]});
-    else alert(msg);
-  }catch(e){
-    if(e.code!=='auth/popup-closed-by-user') alert('Xato: '+e.message);
-  }
+function signInGoogle(){
+  return _fbSignIn(()=>{const pr=new firebase.auth.GoogleAuthProvider();pr.setCustomParameters({prompt:'select_account'});return pr;});
+}
+function signInApple(){
+  return _fbSignIn(()=>{const pr=new firebase.auth.OAuthProvider('apple.com');pr.addScope('email');pr.addScope('name');return pr;});
 }
 
 async function doSignOut(){
-  try{ await _fbAuth.signOut();closeAuthModal(); }catch(_){}
+  if(authUser?.provider==='telegram') return;
+  if(!await confirmDialog('Hisobdan chiqilsinmi?')) return;
+  try{await _fbAuth?.signOut();}catch(_){}
+  fbUser=null;
+  _userAlerts=[];
+  _setAuthUser(null);
+  closeAuthModal();
 }
 
 function openAlerts(){
   closeAuthModal();
-  goTab(5);
+  goTab('profile');
 }
+
+document.addEventListener('click',e=>{
+  if(e.target.closest?.('[data-tg-relogin]')){haptic('impact','light');tgLogin();}
+});
 
 // ══════════════════════════════════════════
 // PROFILE & ADMIN TAB
 // ══════════════════════════════════════════
 
-const ADMIN_EMAILS=['sherzodbekhome@gmail.com'];
-let FAVORITES=JSON.parse(localStorage.getItem('bn_favorites')||'["USD","EUR","RUB"]');
+let FAVORITES=(()=>{try{const a=JSON.parse(localStorage.getItem('bn_favorites')||'["USD","EUR","RUB"]');return Array.isArray(a)?a.map(String):[];}catch(_){return ['USD','EUR','RUB'];}})();
 let _userAlerts=[];
+const ALERT_CURS=['USD','EUR','RUB','GBP','CNY','KZT','TRY','JPY','CHF']; // CONTRACT §3 bilan bir xil
 
-function isAdmin(){return fbUser&&ADMIN_EMAILS.includes(fbUser.email);}
+// UI uchun; haqiqiy tekshiruv serverda (har bir admin so'rovi tokendan tekshiriladi)
+function isAdmin(){return !!(authUser?.verified&&authUser?.is_admin);}
 
-function saveFavorites(){localStorage.setItem('bn_favorites',JSON.stringify(FAVORITES));}
+function saveFavorites(){try{localStorage.setItem('bn_favorites',JSON.stringify(FAVORITES));}catch(_){}}
 
 function toggleFavorite(cur){
   haptic('impact','light');
@@ -2780,7 +3132,7 @@ function toggleFavorite(cur){
 function renderProfileTab(){
   const root=document.getElementById('profileRoot');
   if(!root) return;
-  if(!fbUser){root.innerHTML=_tplGuestProfile();return;}
+  if(!authUser){root.innerHTML=IN_TG?`<div class="pgst">${_tplTgRetry()}</div>`:_tplGuestProfile();return;}
   _renderUserProfile(root);
   loadAdminStats();
 }
@@ -2793,29 +3145,27 @@ function _tplGuestProfile(){
     <div class="pgst-btns">
       <button class="auth-btn google" onclick="openAuthModal()" style="width:100%;padding:13px;border-radius:14px;background:rgba(255,255,255,.06);border:1px solid var(--glass-border);color:var(--text);font-size:14px;font-weight:600;cursor:pointer;display:flex;align-items:center;justify-content:center;gap:9px;font-family:'Inter',sans-serif">
         <svg width="17" height="17" viewBox="0 0 24 24"><path d="M22.56 12.25c0-.78-.07-1.53-.2-2.25H12v4.26h5.92c-.26 1.37-1.04 2.53-2.21 3.31v2.77h3.57c2.08-1.92 3.28-4.74 3.28-8.09z" fill="#4285F4"/><path d="M12 23c2.97 0 5.46-.98 7.28-2.66l-3.57-2.77c-.98.66-2.23 1.06-3.71 1.06-2.86 0-5.29-1.93-6.16-4.53H2.18v2.84C3.99 20.53 7.7 23 12 23z" fill="#34A853"/><path d="M5.84 14.09c-.22-.66-.35-1.36-.35-2.09s.13-1.43.35-2.09V7.07H2.18C1.43 8.55 1 10.22 1 12s.43 3.45 1.18 4.93l3.66-2.84z" fill="#FBBC05"/><path d="M12 5.38c1.62 0 3.06.56 4.21 1.64l3.15-3.15C17.45 2.09 14.97 1 12 1 7.7 1 3.99 3.47 2.18 7.07l3.66 2.84c.87-2.6 3.3-4.53 6.16-4.53z" fill="#EA4335"/></svg>
-        Google orqali kirish
+        Google yoki Apple orqali kirish
       </button>
     </div>
   </div>`;
 }
 
 function _renderUserProfile(root){
-  const u=fbUser;
-  const nm=u.displayName||u.email||'Foydalanuvchi';
-  const initials=nm[0].toUpperCase();
-  const provider=(u.providerData&&u.providerData[0])||{};
-  const providerLabel=provider.providerId==='apple.com'?'🍎 Apple':'🔵 Google';
+  const u=authUser;
   const favCurs=['USD','EUR','RUB','GBP','CNY','KZT','TRY','BTC','ETH','USDT','XAU','JPY'];
+  const sub=u.email||(u.username?'@'+u.username:'');
   root.innerHTML=`<div style="padding:0 0 80px">
     <div class="pcard">
-      ${u.photoURL?`<img class="pcard-av" src="${u.photoURL}" alt="">`:`<div class="pcard-av-ph">${initials}</div>`}
+      ${_avatarHTML(u,'pcard-av','pcard-av-ph')}
       <div style="flex:1;min-width:0">
-        <div class="pcard-name">${nm}</div>
-        <div class="pcard-email">${u.email||''}</div>
-        <div class="pcard-badge">${providerLabel} orqali ulangan</div>
+        <div class="pcard-name">${esc(u.name||'Foydalanuvchi')}</div>
+        <div class="pcard-email">${esc(sub)}</div>
+        <div class="pcard-badge">${_providerLabel(u)} orqali ulangan</div>
       </div>
       ${isAdmin()?'<div class="admin-badge">🛡 Admin</div>':''}
     </div>
+    ${!u.verified&&STATE.AUTH_ERR?`<div class="bn-notice">⚠️ Server bilan sinxronlash hozircha ishlamayapti: ${esc(STATE.AUTH_ERR)}. Ogohlantirish va portfel sinxronizatsiyasi keyinroq ishlaydi.</div>`:''}
 
     <div class="psec">
       <div class="psec-h">
@@ -2831,23 +3181,22 @@ function _renderUserProfile(root){
         <div class="psec-title">🔔 Valyuta Ogohlantirishlari</div>
         <button class="psec-btn" onclick="showAlertForm()">＋ Qo'shish</button>
       </div>
+      <div class="bn-notice" id="alertHint" style="display:${u.provider==='telegram'?'none':'block'}">📲 Bildirishnoma olish uchun ilovani Telegram ichida oching — ogohlantirishlar bot orqali yuboriladi.</div>
       <div class="alert-list" id="alertList"><div style="padding:12px 14px;font-size:12px;color:var(--text3)">Yuklanmoqda...</div></div>
       <div class="alert-form" id="alertForm" style="display:none">
         <div class="alert-form-row">
-          <select class="asel" id="alertCur">
-            <option value="USD">🇺🇸 USD</option><option value="EUR">🇪🇺 EUR</option>
-            <option value="RUB">🇷🇺 RUB</option><option value="GBP">🇬🇧 GBP</option>
-            <option value="CNY">🇨🇳 CNY</option><option value="KZT">🇰🇿 KZT</option>
+          <select class="asel" id="alertCur" aria-label="Valyuta">
+            ${ALERT_CURS.map(c=>`<option value="${c}">${c}</option>`).join('')}
           </select>
-          <select class="asel" id="alertDir">
+          <select class="asel" id="alertDir" aria-label="Yo'nalish">
             <option value="above">⬆ Yuqori</option>
             <option value="below">⬇ Quyi</option>
           </select>
         </div>
         <div class="alert-form-row">
-          <input class="ainput" type="number" id="alertThr" placeholder="Narx chegarasi (so'm)" style="flex:1">
+          <input class="ainput" type="number" id="alertThr" min="0" step="any" inputmode="decimal" placeholder="Narx chegarasi (so'm)" style="flex:1" aria-label="Narx chegarasi">
         </div>
-        <button class="alert-save" onclick="submitAlert()">💾 Saqlash</button>
+        <button class="alert-save" id="alertSaveBtn" onclick="submitAlert()">💾 Saqlash</button>
       </div>
     </div>
 
@@ -2866,10 +3215,10 @@ function _renderUserProfile(root){
       <div id="syncStatus" style="padding:0 14px 12px;font-size:11px;color:var(--text3)"></div>
     </div>
 
-    <button class="p-signout" onclick="doSignOut()">
+    ${u.provider==='telegram'?'':`<button class="p-signout" onclick="doSignOut()">
       <svg width="14" height="14" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2.5"><path d="M9 21H5a2 2 0 0 1-2-2V5a2 2 0 0 1 2-2h4"/><polyline points="16 17 21 12 16 7"/><line x1="21" y1="12" x2="9" y2="12"/></svg>
       Hisobdan chiqish
-    </button>
+    </button>`}
 
     ${isAdmin()?_tplAdminSection():''}
   </div>`;
@@ -2878,114 +3227,139 @@ function _renderUserProfile(root){
 
 function showAlertForm(){
   const f=document.getElementById('alertForm');
-  if(f) f.style.display=f.style.display==='none'?'block':'none';
+  if(!f) return;
+  const opening=f.style.display==='none';
+  f.style.display=opening?'block':'none';
+  if(opening){
+    // Joriy CBU kursini maslahat sifatida qo'yamiz
+    const cur=document.getElementById('alertCur')?.value||'USD';
+    const thr=document.getElementById('alertThr');
+    if(thr&&!thr.value&&STATE.CBU[cur]) thr.placeholder=`Hozir: ${fmtFull(STATE.CBU[cur].rate,0)} so'm`;
+  }else setFormDirty('alertForm',false);
+}
+
+function _setAlertCount(){
+  const el=document.getElementById('alertCount');
+  if(el) el.textContent=String(_userAlerts.length);
 }
 
 async function _fetchAlerts(){
-  if(!fbUser) return;
+  const el=document.getElementById('alertList');
+  if(!el||!authUser) return;
   try{
-    const tok=await fbUser.getIdToken();
-    const r=await fetch('/api/user/alerts',{headers:{Authorization:'Bearer '+tok}});
-    const d=await r.json();
-    if(d.ok){_userAlerts=d.alerts||[];_renderAlertList();}
+    const d=await apiFetch('/api/user/alerts',{auth:true});
+    _userAlerts=Array.isArray(d.alerts)?d.alerts:[];
+    // Telegram bilan bog'langan bo'lsa, "Telegram ichida oching" eslatmasi kerak emas (CONTRACT §4)
+    const hint=document.getElementById('alertHint');
+    if(hint) hint.style.display=(authUser?.provider==='telegram'||d.telegram_linked)?'none':'block';
+    _renderAlertList();
   }catch(e){
-    const el=document.getElementById('alertList');
-    if(el) el.innerHTML='<div style="padding:12px 14px;font-size:12px;color:var(--text3)">Server bilan ulanish yo\'q</div>';
+    const box=document.getElementById('alertList');
+    if(box) box.innerHTML=`<div class="bn-empty sm">${esc(e.message)}<button class="bn-retry" data-alerts-retry>↻ Qayta urinish</button></div>`;
   }
 }
+document.addEventListener('click',e=>{
+  if(e.target.closest?.('[data-alerts-retry]')){
+    haptic('impact','light');
+    // Telegram ichida sessiya bo'lmasa — avval qayta kirish (muvaffaqiyatda profil o'zi yangilanadi)
+    if(IN_TG&&!authUser?.verified) tgLogin(); else _fetchAlerts();
+  }
+  const del=e.target.closest?.('[data-alert-del]');
+  if(del) deleteAlert(del.dataset.alertDel);
+});
 
 function _renderAlertList(){
+  _setAlertCount();
   const el=document.getElementById('alertList');
   if(!el) return;
   if(!_userAlerts.length){
     el.innerHTML='<div style="padding:12px 14px;font-size:12px;color:var(--text3)">Hali ogohlantirish yo\'q. ＋ Qo\'shish tugmasini bosing.</div>';
     return;
   }
-  el.innerHTML=_userAlerts.map(a=>`
-    <div class="alert-item">
-      <div class="alert-ico">${a.direction==='above'?'📈':'📉'}</div>
+  el.innerHTML=_userAlerts.map(a=>{
+    const up=a.direction==='above';
+    return`<div class="alert-item">
+      <div class="alert-ico">${up?'📈':'📉'}</div>
       <div class="alert-info">
-        <span style="font-weight:700;color:var(--text)">${a.currency}</span>
-        <span style="color:var(--text2)"> ${a.direction==='above'?'≥':'≤'} </span>
-        <span style="font-family:'JetBrains Mono',monospace;color:var(--gold2)">${fmt(a.threshold,0)} so'm</span>
+        <span style="font-weight:700;color:var(--text)">${esc(a.currency)}</span>
+        <span style="color:var(--text2)"> ${up?'≥':'≤'} </span>
+        <span style="color:var(--gold2)">${fmtFull(Number(a.threshold)||0,0)} so'm</span>
       </div>
-      <button class="alert-del" onclick="deleteAlert(${a.id})">✕</button>
-    </div>`).join('');
+      <button class="alert-del" data-alert-del="${attr(a.id)}" aria-label="Ogohlantirishni o'chirish">✕</button>
+    </div>`;
+  }).join('');
 }
 
 async function submitAlert(){
-  if(!fbUser) return;
+  if(!authUser) return openAuthModal();
   const cur=document.getElementById('alertCur')?.value||'USD';
-  const dir=document.getElementById('alertDir')?.value||'above';
+  const dir=document.getElementById('alertDir')?.value==='below'?'below':'above';
   const thr=parseFloat(document.getElementById('alertThr')?.value||'0');
-  if(!thr||thr<=0){alert('Narx kiriting');return;}
+  if(!ALERT_CURS.includes(cur)) return;
+  if(!(thr>0)){showToast('Narx chegarasini kiriting',{kind:'warn'});return;}
+  if(_userAlerts.length>=20){showToast('Ko\'pi bilan 20 ta ogohlantirish',{kind:'warn'});return;}
+  const btn=document.getElementById('alertSaveBtn');
+  if(btn) btn.disabled=true;
   try{
-    const tok=await fbUser.getIdToken();
-    const r=await fetch('/api/user/alerts',{
-      method:'POST',
-      headers:{Authorization:'Bearer '+tok,'Content-Type':'application/json'},
-      body:JSON.stringify({currency:cur,direction:dir,threshold:thr})
-    });
-    const d=await r.json();
-    if(d.ok){
-      haptic('notify','success');
-      const inp=document.getElementById('alertThr');
-      if(inp) inp.value='';
-      const form=document.getElementById('alertForm');
-      if(form) form.style.display='none';
-      await _fetchAlerts();
-    }
-  }catch(e){alert('Xato: '+e.message);}
+    await apiFetch('/api/user/alerts',{method:'POST',auth:true,body:{currency:cur,direction:dir,threshold:thr}});
+    haptic('notify','success');
+    const inp=document.getElementById('alertThr');
+    if(inp) inp.value='';
+    const form=document.getElementById('alertForm');
+    if(form) form.style.display='none';
+    setFormDirty('alertForm',false);
+    showToast('✅ Ogohlantirish saqlandi');
+    await _fetchAlerts();
+  }catch(e){
+    haptic('notify','error');
+    showToast(e.message,{kind:'warn',ms:4000});
+  }finally{if(btn) btn.disabled=false;}
 }
 
 async function deleteAlert(id){
-  if(!fbUser) return;
+  if(!authUser||id==null) return;
   try{
-    const tok=await fbUser.getIdToken();
-    await fetch('/api/user/alerts',{
-      method:'DELETE',
-      headers:{Authorization:'Bearer '+tok,'Content-Type':'application/json'},
-      body:JSON.stringify({id})
-    });
+    await apiFetch(`/api/user/alerts/${encodeURIComponent(id)}`,{method:'DELETE',auth:true});
     haptic('impact','medium');
-    await _fetchAlerts();
-  }catch(e){}
+    _userAlerts=_userAlerts.filter(a=>String(a.id)!==String(id));
+    _renderAlertList();
+  }catch(e){showToast(e.message,{kind:'warn',ms:4000});}
+}
+
+function _syncStatus(msg){
+  const ss=document.getElementById('syncStatus');
+  if(ss) ss.textContent=msg;
 }
 
 async function syncPortfolioUp(){
-  if(!fbUser){openAuthModal();return;}
-  const ss=document.getElementById('syncStatus');
-  if(ss) ss.textContent='Yuklanmoqda...';
+  if(!authUser){openAuthModal();return;}
+  if(!PORTFOLIO.length&&!await confirmDialog('Qurilmadagi portfel bo\'sh. Serverdagi nusxa ham bo\'shatilsinmi?')) return;
+  _syncStatus('Yuklanmoqda...');
   try{
-    const tok=await fbUser.getIdToken();
-    const r=await fetch('/api/user/portfolio',{
-      method:'POST',
-      headers:{Authorization:'Bearer '+tok,'Content-Type':'application/json'},
-      body:JSON.stringify({portfolio:PORTFOLIO})
-    });
-    const d=await r.json();
-    if(ss) ss.textContent=d.ok?'✅ Serverga yuklandi — '+new Date().toLocaleTimeString():'❌ '+(d.error||'Xato');
-    if(d.ok) haptic('notify','success');
-  }catch(e){if(ss) ss.textContent='❌ Ulanish xatosi';}
+    await apiFetch('/api/user/portfolio',{method:'POST',auth:true,body:{portfolio:PORTFOLIO}});
+    haptic('notify','success');
+    _syncStatus('✅ Serverga yuklandi — '+_fmtStamp(Date.now()));
+  }catch(e){_syncStatus('❌ '+e.message);}
 }
 
+// Serverdan tiklash: bo'sh server portfeli qurilmadagini o'chirmaydi, almashtirishdan oldin so'raladi (F6)
 async function syncPortfolioDown(){
-  if(!fbUser){openAuthModal();return;}
-  const ss=document.getElementById('syncStatus');
-  if(ss) ss.textContent='Yuklanmoqda...';
+  if(!authUser){openAuthModal();return;}
+  _syncStatus('Yuklanmoqda...');
   try{
-    const tok=await fbUser.getIdToken();
-    const r=await fetch('/api/user/portfolio',{headers:{Authorization:'Bearer '+tok}});
-    const d=await r.json();
-    if(d.ok&&d.portfolio){
-      PORTFOLIO=d.portfolio;
-      localStorage.setItem('bn_portfolio',JSON.stringify(PORTFOLIO));
-      haptic('notify','success');
-      if(ss) ss.textContent='✅ Qurilmaga tiklandi — '+new Date().toLocaleTimeString();
-    } else {
-      if(ss) ss.textContent=d.error||'Server portfeli bo\'sh';
-    }
-  }catch(e){if(ss) ss.textContent='❌ Ulanish xatosi';}
+    const d=await apiFetch('/api/user/portfolio',{auth:true});
+    const items=_sanitizePortfolio(d.portfolio);
+    if(!items.length){_syncStatus('Serverdagi portfel bo\'sh — qurilmadagi portfel o\'zgartirilmadi');return;}
+    const msg=PORTFOLIO.length
+      ?`Qurilmadagi ${PORTFOLIO.length} ta aktiv serverdagi ${items.length} ta aktiv bilan almashtiriladi. Davom etilsinmi?`
+      :`Serverdan ${items.length} ta aktiv tiklansinmi?`;
+    if(!await confirmDialog(msg)){_syncStatus('Bekor qilindi');return;}
+    PORTFOLIO=items;
+    savePort();
+    renderPortfolio();
+    haptic('notify','success');
+    _syncStatus('✅ Qurilmaga tiklandi — '+_fmtStamp(Date.now()));
+  }catch(e){_syncStatus('❌ '+e.message);}
 }
 
 function _tplAdminSection(){
@@ -3008,20 +3382,20 @@ function _tplAdminSection(){
         <textarea class="admin-ta" id="bcText" placeholder="Matn (ixtiyoriy — rasm/video bilan birga yoki yolg'iz)"></textarea>
         <input type="file" id="bcMedia" accept="image/*,video/*" style="display:none" onchange="bcPreview()">
         <div id="bcPreviewBox" style="display:none;margin:8px 0;position:relative;border-radius:10px;overflow:hidden;background:var(--surface);max-height:180px">
-          <img id="bcPreviewImg" style="display:none;width:100%;max-height:180px;object-fit:cover">
+          <img id="bcPreviewImg" alt="" style="display:none;width:100%;max-height:180px;object-fit:cover">
           <video id="bcPreviewVid" style="display:none;width:100%;max-height:180px;object-fit:cover" muted playsinline></video>
-          <button onclick="bcClear()" style="position:absolute;top:6px;right:6px;background:rgba(0,0,0,.6);border:none;color:#fff;border-radius:50%;width:24px;height:24px;cursor:pointer;font-size:14px;line-height:1">×</button>
+          <button onclick="bcClear()" aria-label="Faylni olib tashlash" style="position:absolute;top:6px;right:6px;background:rgba(0,0,0,.6);border:none;color:#fff;border-radius:50%;width:24px;height:24px;cursor:pointer;font-size:14px;line-height:1">×</button>
         </div>
         <button onclick="document.getElementById('bcMedia').click()" style="width:100%;padding:9px;margin-bottom:8px;background:var(--surface);border:1.5px dashed var(--glass-border);border-radius:10px;color:var(--text2);font-size:12px;cursor:pointer">
           📎 Rasm yoki video biriktirish
         </button>
-        <div style="display:flex;gap:8px">
-          <select class="asel" id="bcLang" style="flex:1">
+        <div style="display:flex;gap:8px;align-items:stretch">
+          <select class="asel" id="bcLang" style="flex:1;min-width:0" aria-label="Til">
             <option value="all">Barcha tillar</option>
             <option value="uz">Faqat O'zbekcha</option>
             <option value="ru">Только Русский</option>
           </select>
-          <button class="bc-send-btn" onclick="sendBroadcast()">📤 Yuborish</button>
+          <button class="bc-send-btn" id="bcSendBtn" onclick="sendBroadcast()" style="flex:1;width:auto;margin-top:0">📤 Yuborish</button>
         </div>
         <div id="bcStatus" style="font-size:11px;color:var(--text3);margin-top:8px"></div>
       </div>
@@ -3030,12 +3404,12 @@ function _tplAdminSection(){
       <div class="psec-h"><div class="psec-title">💱 Kurs Boshqaruvi</div></div>
       <div style="padding:10px 12px 12px">
         <div class="rate-form-row">
-          <select class="asel rate-cur" id="rateCur">
+          <select class="asel rate-cur" id="rateCur" aria-label="Valyuta">
             <option value="USD">USD</option><option value="EUR">EUR</option><option value="RUB">RUB</option>
           </select>
-          <input class="rate-in" type="number" id="rateBuy" placeholder="Sotib olish">
-          <input class="rate-in" type="number" id="rateSell" placeholder="Sotish">
-          <button class="rate-sv" onclick="saveAdminRate()">✓</button>
+          <input class="rate-in" type="number" id="rateBuy" placeholder="Sotib olish" aria-label="Sotib olish kursi">
+          <input class="rate-in" type="number" id="rateSell" placeholder="Sotish" aria-label="Sotish kursi">
+          <button class="rate-sv" onclick="saveAdminRate()" aria-label="Saqlash">✓</button>
         </div>
         <div id="rateStatus" style="font-size:11px;color:var(--text3);margin-top:8px"></div>
       </div>
@@ -3044,21 +3418,18 @@ function _tplAdminSection(){
 }
 
 async function loadAdminStats(){
-  if(!fbUser||!isAdmin()) return;
+  if(!isAdmin()) return;
   try{
-    const tok=await fbUser.getIdToken();
-    const r=await fetch('/api/admin/stats',{headers:{Authorization:'Bearer '+tok}});
-    const d=await r.json();
-    if(d.ok){
-      ['statUsers','statAlerts','statTgUsers'].forEach((id,i)=>{
-        const vals=[d.web_users,d.alerts,d.tg_users];
-        const el=document.getElementById(id);
-        if(el) el.textContent=vals[i]??'—';
-      });
+    const d=await apiFetch('/api/admin/stats',{auth:true});
+    const vals={statUsers:d.web_users,statAlerts:d.alerts,statTgUsers:d.tg_users};
+    for(const [id,v] of Object.entries(vals)){
+      const el=document.getElementById(id);
+      if(el) el.textContent=v??'—';
     }
-  }catch(e){}
+  }catch(e){showToast('Statistika: '+e.message,{kind:'warn'});}
 }
 
+let _bcObjUrl=null;
 function bcPreview(){
   const inp=document.getElementById('bcMedia');
   const file=inp?.files?.[0];
@@ -3066,15 +3437,15 @@ function bcPreview(){
   const box=document.getElementById('bcPreviewBox');
   const img=document.getElementById('bcPreviewImg');
   const vid=document.getElementById('bcPreviewVid');
-  const url=URL.createObjectURL(file);
-  if(file.type.startsWith('video/')){
-    img.style.display='none';vid.style.display='block';
-    vid.src=url;
-  }else{
-    vid.style.display='none';img.style.display='block';
-    img.src=url;
-  }
+  // Oldingi preview URL xotiradan bo'shatiladi
+  if(_bcObjUrl) URL.revokeObjectURL(_bcObjUrl);
+  _bcObjUrl=URL.createObjectURL(file);
+  const isVid=file.type.startsWith('video/');
+  img.style.display=isVid?'none':'block';
+  vid.style.display=isVid?'block':'none';
+  if(isVid) vid.src=_bcObjUrl; else img.src=_bcObjUrl;
   if(box) box.style.display='block';
+  setFormDirty('bcMedia',true);
 }
 
 function bcClear(){
@@ -3082,56 +3453,86 @@ function bcClear(){
   if(inp) inp.value='';
   const img=document.getElementById('bcPreviewImg');
   const vid=document.getElementById('bcPreviewVid');
-  if(img){img.src='';img.style.display='none';}
-  if(vid){vid.src='';vid.style.display='none';}
+  if(img){img.removeAttribute('src');img.style.display='none';}
+  if(vid){vid.removeAttribute('src');vid.style.display='none';}
+  if(_bcObjUrl){URL.revokeObjectURL(_bcObjUrl);_bcObjUrl=null;}
   const box=document.getElementById('bcPreviewBox');
   if(box) box.style.display='none';
+  setFormDirty('bcMedia',false);
 }
 
 async function sendBroadcast(){
-  if(!fbUser||!isAdmin()) return;
+  if(!isAdmin()) return;
   const txt=document.getElementById('bcText')?.value?.trim()||'';
   const mediaFile=document.getElementById('bcMedia')?.files?.[0];
-  if(!txt&&!mediaFile){alert('Matn yoki media fayl kiriting');return;}
+  if(!txt&&!mediaFile){showToast('Matn yoki media fayl kiriting',{kind:'warn'});return;}
   const lang=document.getElementById('bcLang')?.value||'all';
+  if(!await confirmDialog('Xabar barcha obunachilarga yuborilsinmi?')) return;
   const st=document.getElementById('bcStatus');
+  const btn=document.getElementById('bcSendBtn');
+  if(btn) btn.disabled=true; // ikki marta bosilib, ikki marta yuborilmasin
   if(st) st.textContent='Yuborilmoqda...';
   try{
-    const tok=await fbUser.getIdToken();
-    let r;
+    let body;
     if(mediaFile){
-      const fd=new FormData();
-      if(txt) fd.append('text',txt);
-      fd.append('lang',lang);
-      fd.append('media',mediaFile,mediaFile.name);
-      r=await fetch('/api/admin/broadcast',{method:'POST',headers:{Authorization:'Bearer '+tok},body:fd});
-    }else{
-      r=await fetch('/api/admin/broadcast',{method:'POST',headers:{Authorization:'Bearer '+tok,'Content-Type':'application/json'},body:JSON.stringify({text:txt,lang})});
+      body=new FormData();
+      if(txt) body.append('text',txt);
+      body.append('lang',lang);
+      body.append('media',mediaFile,mediaFile.name);
+    }else body={text:txt,lang};
+    const d=await apiFetch('/api/admin/broadcast',{method:'POST',auth:true,body,timeout:120000});
+    haptic('notify','success');
+    document.getElementById('bcText').value='';
+    setFormDirty('bcText',false);
+    bcClear();
+    if(d.job_id){
+      // Yangi backend: 202 — yuborish fonda boradi; "0 ta yuborildi" emas, boshlangani ko'rsatiladi
+      if(st) st.textContent='✅ '+(typeof d.message==='string'&&d.message?d.message:`Yuborish boshlandi: ${Number(d.total)||0} ta foydalanuvchi`);
+      _pollBroadcast(d.job_id);
+    }else if(st){
+      st.textContent=`✅ ${Number(d.sent)||0} ta yuborildi`+(Number(d.failed)>0?` (${Number(d.failed)} xato)`:'');
     }
-    const d=await r.json();
-    if(st) st.textContent=d.ok?`✅ ${d.sent||0} ta yuborildi`+((d.failed>0)?` (${d.failed} xato)`:''):'❌ '+(d.error||'Xato');
-    if(d.ok){haptic('notify','success');document.getElementById('bcText').value='';bcClear();}
-  }catch(e){if(st) st.textContent='❌ Ulanish xatosi';}
+  }catch(e){if(st) st.textContent='❌ '+e.message;}
+  finally{if(btn) btn.disabled=false;}
+}
+
+// Broadcast jarayonini kuzatish: har 3 s da holat, tugaganda yuborilgan/xato soni (ko'pi bilan ~15 daqiqa)
+let _bcPollSeq=0;
+async function _pollBroadcast(jobId){
+  const seq=++_bcPollSeq;
+  const DONE=/^(done|completed|finished|success)$/i, FAIL=/^(failed|error|cancelled)$/i;
+  for(let i=0;i<300&&seq===_bcPollSeq;i++){
+    await new Promise(r=>setTimeout(r,3000));
+    if(seq!==_bcPollSeq) return;
+    const st=document.getElementById('bcStatus');
+    if(!st) return; // profil yopilgan — kuzatishni to'xtatamiz
+    try{
+      const j=await apiFetch(`/api/admin/broadcast/${encodeURIComponent(jobId)}`,{auth:true,slowHint:false});
+      const sent=Number(j.sent)||0, failed=Number(j.failed)||0, total=Number(j.total)||0;
+      const counts=`${sent}${total?'/'+total:''} ta yuborildi`+(failed?`, ${failed} xato`:'');
+      if(DONE.test(j.status||'')){st.textContent='✅ Tugadi: '+counts;return;}
+      if(FAIL.test(j.status||'')){st.textContent='❌ To\'xtadi: '+counts+(typeof j.error==='string'?` — ${j.error}`:'');return;}
+      st.textContent='⏳ Yuborilmoqda: '+counts;
+    }catch(e){
+      // Vaqtinchalik xato — keyingi urinishda davom etamiz; 404 bo'lsa kuzatib bo'lmaydi
+      if(e.status===404){st.textContent+=' (holatni kuzatib bo\'lmadi)';return;}
+    }
+  }
 }
 
 async function saveAdminRate(){
-  if(!fbUser||!isAdmin()) return;
+  if(!isAdmin()) return;
   const cur=document.getElementById('rateCur')?.value||'USD';
   const buy=parseFloat(document.getElementById('rateBuy')?.value||'0');
   const sell=parseFloat(document.getElementById('rateSell')?.value||'0');
-  if(!buy||!sell){alert('Kurs kiriting');return;}
+  if(!(buy>0)||!(sell>0)){showToast('Kurslarni kiriting',{kind:'warn'});return;}
   const st=document.getElementById('rateStatus');
   try{
-    const tok=await fbUser.getIdToken();
-    const r=await fetch('/api/admin/rate',{
-      method:'POST',
-      headers:{Authorization:'Bearer '+tok,'Content-Type':'application/json'},
-      body:JSON.stringify({currency:cur,buy,sell})
-    });
-    const d=await r.json();
-    if(st) st.textContent=d.ok?'✅ Saqlandi':'❌ '+(d.error||'Xato');
-  }catch(e){if(st) st.textContent='❌ Ulanish xatosi';}
+    await apiFetch('/api/admin/rate',{method:'POST',auth:true,body:{currency:cur,buy,sell}});
+    if(st) st.textContent='✅ Saqlandi';
+  }catch(e){if(st) st.textContent='❌ '+e.message;}
 }
+
 
 // ── PREMIUM TARIF ──
 function selectPlan(el){
@@ -3144,11 +3545,14 @@ function selectPlan(el){
 function renderSozlamalar(){
   applyLang();
   applyTheme();
-  // Profil holati
+  _syncSozProfile();
+}
+// Sozlamalardagi profil qatori (Telegram yoki Firebase foydalanuvchisi)
+function _syncSozProfile(){
   const pname=document.getElementById('sozProfileName');
   const psub=document.getElementById('sozProfileSub');
-  if(fbUser){
-    if(pname) pname.textContent=fbUser.displayName||fbUser.email||'Foydalanuvchi';
+  if(authUser){
+    if(pname) pname.textContent=authUser.name||authUser.email||'Foydalanuvchi';
     if(psub) psub.textContent='Profil va ogohlantirishlarni boshqarish';
   } else {
     if(pname) pname.textContent='Tizimga kiring';
@@ -3161,10 +3565,12 @@ function openLangSheet(){
   document.getElementById('langSheetOverlay').classList.add('open');
   document.getElementById('langSheet').classList.add('open');
   updateLangRadios();
+  pushBack(closeLangSheet,'langSheet');
 }
 function closeLangSheet(){
   document.getElementById('langSheetOverlay').classList.remove('open');
   document.getElementById('langSheet').classList.remove('open');
+  popBack('langSheet');
 }
 function updateLangRadios(){
   LANG_CODES.forEach(c=>{
@@ -3183,82 +3589,132 @@ function setLangOption(lang){
   if(Object.keys(STATE.CRYPTO).length) renderCrypto();
   if(Object.keys(STATE.METALS).length) renderMetals();
   if(Object.keys(STATE.BANK_RATES).length) renderBankTable();
+  // Grafik bo'sh xabari ham tanlangan tilda (ishlatilmagan setLang dan ko'chirildi)
+  const cw=document.getElementById('chartWrap');
+  if(cw&&chartHistory.length<2) cw.innerHTML=`<div class="chart-empty">${tx('chart_empty')}</div>`;
+  updateChartSummary();
 }
 
 // ── VALYUTA DETAIL ──
-let _cdCur='USD', _cdPeriod=7, _cdChartInst=null;
+let _cdCur='USD', _cdPeriod=7, _cdChartInst=null, _cdReturnFocus=null;
 
 function openCurDetail(cur){
+  if(!/^[A-Z]{3}$/.test(String(cur))) return;
   haptic('impact','medium');
   _cdCur=cur;
   _cdPeriod=7;
-  document.getElementById('curDetailPanel').classList.add('open');
+  // Yopilganda fokus ochgan elementga qaytadi (klaviatura bilan yurganda joy yo'qolmasin)
+  _cdReturnFocus=document.activeElement instanceof HTMLElement?document.activeElement:null;
+  const panel=document.getElementById('curDetailPanel');
+  panel.classList.add('open');
+  panel.setAttribute('aria-hidden','false');
   document.getElementById('cdCurCode').textContent=cur;
   document.getElementById('cdCurFullName').textContent=cname(cur);
   const rate=STATE.CBU[cur]?.rate;
-  document.getElementById('cdLiveRate').textContent=rate?fmtFull(rate,0)+' so\'m':'';
+  document.getElementById('cdLiveRate').textContent=rate?'CBU':'';
   // period tab reset
-  document.querySelectorAll('.cd-ptab').forEach((b,i)=>b.classList.toggle('on',i===0));
+  document.querySelectorAll('.cd-ptab').forEach((b,i)=>{b.classList.toggle('on',i===0);b.setAttribute('aria-pressed',String(i===0));});
   // AI reset
   document.getElementById('cdAIContent').innerHTML=`
     <button class="cd-ai-btn" onclick="loadCdAI()">
-      <svg width="16" height="16" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round"><circle cx="12" cy="12" r="10"/><path d="M12 8v4l3 3"/></svg>
+      <svg width="16" height="16" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" aria-hidden="true"><circle cx="12" cy="12" r="10"/><path d="M12 8v4l3 3"/></svg>
       AI Tahlil qilish
     </button>`;
   renderCdChart();
-  showBackButton(()=>closeCurDetail());
+  pushBack(closeCurDetail,'curDetail');
+  // Klaviatura foydalanuvchisi uchun fokus panel ichiga o'tadi
+  setTimeout(()=>panel.querySelector('.bs-back-btn')?.focus({preventScroll:true}),50);
 }
 function closeCurDetail(){
-  document.getElementById('curDetailPanel').classList.remove('open');
+  const panel=document.getElementById('curDetailPanel');
+  // aria-hidden qo'yishdan oldin fokus panel ichidan chiqariladi (aks holda brauzer ogohlantiradi)
+  if(panel.contains(document.activeElement)){
+    if(_cdReturnFocus&&document.contains(_cdReturnFocus)) _cdReturnFocus.focus({preventScroll:true});
+    else document.activeElement.blur();
+  }
+  _cdReturnFocus=null;
+  panel.classList.remove('open');
+  panel.setAttribute('aria-hidden','true');
   if(_cdChartInst){_cdChartInst.destroy();_cdChartInst=null;}
-  hideBackButton();
+  popBack('curDetail');
 }
 function setCdPeriod(days,btn){
   _cdPeriod=days;
-  document.querySelectorAll('.cd-ptab').forEach(b=>b.classList.remove('on'));
+  document.querySelectorAll('.cd-ptab').forEach(b=>{b.classList.remove('on');b.setAttribute('aria-pressed','false');});
   btn.classList.add('on');
+  btn.setAttribute('aria-pressed','true');
   renderCdChart();
+}
+// Grafik o'rnida bo'sh holat: canvas DOMda qoladi, ustidan qoplama ko'rsatiladi.
+// (Oldin .cd-chart-wrap innerHTML almashtirilib canvas o'chib ketardi va keyingi
+// valyutada getContext TypeError berardi — grafiklar sahifa yangilanmaguncha ishlamasdi.)
+function _cdEmpty(show,msg){
+  const ov=document.getElementById('cdChartEmpty');
+  if(!ov) return;
+  ov.hidden=!show;
+  if(show&&msg){const b=ov.querySelector('b');if(b)b.textContent=msg;}
+  // Tarix umuman yo'q bo'lsa davr tugmalari ma'nosiz — yashiramiz
+  const tabs=document.querySelector('.cd-period-tabs');
+  if(tabs) tabs.hidden=!!show&&chartHistory.filter(h=>h[_cdCur]!=null).length<2;
 }
 function renderCdChart(){
   if(_cdChartInst){_cdChartInst.destroy();_cdChartInst=null;}
   const all=chartHistory.filter(h=>h[_cdCur]!=null);
   const sliced=all.length>_cdPeriod?all.slice(-_cdPeriod):all;
+  const rate=STATE.CBU[_cdCur]?.rate;
+  const rateTxt=rate?`${fmtFull(rate,_rateDec(rate))} so'm`:'Ma\'lumot yo\'q';
 
-  // Tarix yo'q bo'lsa faqat joriy kursni ko'rsat
+  // Tarix yo'q (GBP, CNY, ... uchun banks_data.json da tarix saqlanmaydi) — joriy kurs + qoplama
   if(sliced.length<2){
-    const rate=STATE.CBU[_cdCur]?.rate;
-    document.getElementById('cdRateVal').textContent=rate?fmtFull(rate,0)+' so\'m':'Ma\'lumot yo\'q';
-    document.getElementById('cdRateChange').textContent='';
+    document.getElementById('cdRateVal').textContent=rateTxt;
+    const ch=STATE.CBU[_cdCur]?_cbuChange(STATE.CBU[_cdCur]):null;
+    document.getElementById('cdRateChange').innerHTML=ch&&ch.cls!=='nt'
+      ?`<span class="cd-chg ${ch.cls}">${ch.txt} so'm${ch.pctTxt}</span> <span class="cd-chg-note">kechagiga nisbatan</span>`:'';
     document.getElementById('cdStatsRow').innerHTML='';
-    const wrap=document.getElementById('cdChart');
-    if(wrap)wrap.closest('.cd-chart-wrap').innerHTML='<div class="chart-empty" style="height:100%;display:flex;align-items:center;justify-content:center">📊 Grafik uchun tarix ma\'lumoti yuklanmoqda...</div>';
+    _cdEmpty(true,'Grafik uchun tarix hali yo\'q');
     return;
   }
-  const ctx=document.getElementById('cdChart')?.getContext('2d');
-  if(!ctx) return;
+  if(typeof Chart==='undefined'){
+    _cdEmpty(true,'Grafik yuklanmoqda...');
+    ensureChartJs().then(()=>{
+      if(document.getElementById('curDetailPanel')?.classList.contains('open')) renderCdChart();
+    }).catch(()=>_cdEmpty(true,'Grafik yuklanmadi'));
+    return;
+  }
+  const canvas=document.getElementById('cdChart');
+  const ctx=canvas?.getContext('2d');
+  if(!ctx||typeof Chart==='undefined'){
+    document.getElementById('cdRateVal').textContent=rateTxt;
+    _cdEmpty(true,'Grafik yuklanmadi');
+    return;
+  }
+  _cdEmpty(false);
 
   // Shamsimon (candle) data: har kun uchun open=oldingi kun close, close=bugungi
   const opens=sliced.map((h,i)=>i===0?(sliced[1]?.[_cdCur]||h[_cdCur]):sliced[i-1][_cdCur]);
   const closes=sliced.map(h=>h[_cdCur]);
-  const labels=sliced.map(h=>h.date.slice(5).replace('-','.'));
-  const colors=closes.map((c,i)=>c>=opens[i]?'rgba(0,214,143,0.85)':'rgba(255,71,87,0.85)');
-  const borders=closes.map((c,i)=>c>=opens[i]?'#00d68f':'#ff4757');
+  const labels=sliced.map(h=>String(h.date||'').slice(5).replace('-','.'));
+  // Ranglar haqiqiy qiymat (canvas CSS o'zgaruvchisini tushunmaydi) va joriy mavzudan
+  const C=chartColors();
+  const colors=closes.map((c,i)=>withAlpha(c>=opens[i]?C.up:C.down,0.8));
+  const borders=closes.map((c,i)=>c>=opens[i]?C.up:C.down);
 
   // Min/max/avg
   const mn=Math.min(...closes),mx=Math.max(...closes);
   const avg=closes.reduce((a,b)=>a+b,0)/closes.length;
   const first=closes[0],last=closes[closes.length-1];
   const diff=last-first,pct=((diff/first)*100).toFixed(2);
-  const isUp=diff>=0;
-  const col=isUp?'var(--green)':'var(--red)';
-  document.getElementById('cdRateVal').textContent=fmtFull(Math.round(last))+' so\'m';
-  document.getElementById('cdRateChange').innerHTML=`<span style="color:${col}">${isUp?'+':''}${fmtFull(Math.round(diff))} so'm &nbsp;(${isUp?'+':''}${pct}%)</span>`;
+  const cls=diff>0?'up':diff<0?'dn':'nt';
+  document.getElementById('cdRateVal').textContent=rate?rateTxt:`${fmtFull(last,2)} so'm`;
+  document.getElementById('cdRateChange').innerHTML=
+    `<span class="cd-chg ${cls}">${diff>0?'▲':diff<0?'▼':''} ${fmtFull(Math.abs(diff),2)} so'm (${diff>0?'+':diff<0?'−':''}${Math.abs(pct)}%)</span> <span class="cd-chg-note">${sliced.length} kunda</span>`;
   document.getElementById('cdStatsRow').innerHTML=`
-    <div class="cd-stat"><div class="cd-stat-lbl">Min</div><div class="cd-stat-val">${fmtFull(Math.round(mn))}</div></div>
-    <div class="cd-stat"><div class="cd-stat-lbl">O'rtacha</div><div class="cd-stat-val">${fmtFull(Math.round(avg))}</div></div>
-    <div class="cd-stat"><div class="cd-stat-lbl">Max</div><div class="cd-stat-val">${fmtFull(Math.round(mx))}</div></div>`;
+    <div class="cd-stat"><div class="cd-stat-lbl">Min</div><div class="cd-stat-val">${fmtFull(mn,2)}</div></div>
+    <div class="cd-stat"><div class="cd-stat-lbl">O'rtacha</div><div class="cd-stat-val">${fmtFull(avg,2)}</div></div>
+    <div class="cd-stat"><div class="cd-stat-lbl">Max</div><div class="cd-stat-val">${fmtFull(mx,2)}</div></div>`;
+  canvas.setAttribute('aria-label',`${_cdCur} kursi grafigi, ${sliced.length} kun: ${fmtFull(first,2)} dan ${fmtFull(last,2)} gacha`);
 
-  const padding=Math.max((mx-mn)*0.3,50);
+  const padding=Math.max((mx-mn)*0.3,mx*0.0005);
   _cdChartInst=new Chart(ctx,{
     type:'bar',
     data:{
@@ -3270,95 +3726,75 @@ function renderCdChart(){
         borderWidth:1,
         borderRadius:2,
         barPercentage:0.65,
+        minBarLength:2,
       }]
     },
     options:{
       responsive:true,maintainAspectRatio:false,
       animation:{duration:400},
-      plugins:{legend:{display:false},tooltip:{callbacks:{
-        title:ctx=>[ctx[0].label],
-        label:ctx=>{
-          const [lo,hi]=ctx.raw;
-          return `${fmtFull(Math.round(lo))} → ${fmtFull(Math.round(hi))} so'm`;
-        }
-      }}},
+      plugins:{legend:{display:false},tooltip:{
+        backgroundColor:C.tooltipBg,titleColor:C.text,bodyColor:C.text2,borderColor:C.border,borderWidth:1,
+        callbacks:{
+          title:ctx=>[ctx[0].label],
+          label:ctx=>{
+            const [lo,hi]=ctx.raw;
+            return `${fmtFull(lo,2)} → ${fmtFull(hi,2)} so'm`;
+          }
+        }}},
       scales:{
-        x:{ticks:{color:'#6e8aac',font:{size:9},maxRotation:0,maxTicksLimit:8},grid:{display:false}},
+        x:{ticks:{color:C.tick,font:{size:11},maxRotation:0,maxTicksLimit:8},grid:{display:false},border:{color:C.grid}},
         y:{min:mn-padding,max:mx+padding,
-           ticks:{color:'#6e8aac',font:{size:9},callback:v=>fmtFull(Math.round(v))},
-           grid:{color:'rgba(255,255,255,0.04)'}}
+           ticks:{color:C.tick,font:{size:11},callback:v=>fmtFull(v,mx<1000?2:0)},
+           grid:{color:C.grid},border:{display:false}}
       }
     }
   });
 }
-async function loadCdAI(force=false){
+// Valyuta detali AI: so'rov tokeni bilan — boshqa valyuta ochilsa eski javob chizilmaydi (F20)
+let _cdAIReqSeq=0;
+function loadCdAI(force=false){
   const el=document.getElementById('cdAIContent');
-  const cacheKey='cur_'+_cdCur;
-  if(!force){const cached=_aiCacheGet(cacheKey);if(cached){el.innerHTML=`<div class="cd-ai-result">${cached.replace(/\n/g,'<br>').replace(/\*\*(.*?)\*\*/g,'<b>$1</b>')}</div><button class="cd-ai-btn" style="border-top:1px solid var(--border)" onclick="loadCdAI(true)"><svg width="14" height="14" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2.5" stroke-linecap="round"><polyline points="23 4 23 10 17 10"/><path d="M20.49 15a9 9 0 1 1-.03-8.8"/></svg>Yangilash</button>`;return;}}
-  el.innerHTML='<div style="padding:20px;text-align:center"><div class="spinner" style="margin:0 auto 8px"></div><div style="font-size:12px;color:var(--text3)">Tahlil qilinmoqda...</div></div>';
-  const all=chartHistory.filter(h=>h[_cdCur]!=null);
-  const hist30=all.slice(-30);
-  const cur=STATE.CBU[_cdCur];
-  const sig=calcTrendSignal(_cdCur);
-  const prompt=`O'zbekiston Markaziy Banki ${_cdCur} (${cname(_cdCur)}) valyuta kursi tahlili:
+  if(!el) return;
+  const cur=_cdCur;
+  const seq=++_cdAIReqSeq;
+  const hist30=chartHistory.filter(h=>h[cur]!=null).slice(-30);
+  const rate=STATE.CBU[cur]?.rate;
+  const sig=calcTrendSignal(cur);
+  const pct=v=>v!=null?(v>0?'+':'')+v.toFixed(2)+'%':'-';
+  const prompt=`O'zbekiston Markaziy Banki ${cur} (${cname(cur)}) kursi tahlili. Oddiy matnda yoz, HTML ishlatma.
 
-Hozirgi kurs: ${cur?.rate?fmtFull(cur.rate,0):'-'} so'm
-30 kunlik dinamika: ${hist30[0]?.[_cdCur]?fmtFull(hist30[0][_cdCur],0):'-'} → ${hist30[hist30.length-1]?.[_cdCur]?fmtFull(hist30[hist30.length-1][_cdCur],0):'-'} so'm
-7 kunlik o'zgarish: ${sig?.change7!=null?(sig.change7>0?'+':'')+sig.change7.toFixed(2)+'%':'-'}
-3 kunlik o'zgarish: ${sig?.change3!=null?(sig.change3>0?'+':'')+sig.change3.toFixed(2)+'%':'-'}
+Hozirgi kurs: ${rate?fmtFull(rate,0):'-'} so'm
+30 kunlik dinamika: ${hist30[0]?.[cur]?fmtFull(hist30[0][cur],0):'-'} → ${hist30.at(-1)?.[cur]?fmtFull(hist30.at(-1)[cur],0):'-'} so'm
+7 kunlik o'zgarish: ${pct(sig?.change7)}
+3 kunlik o'zgarish: ${pct(sig?.change3)}
 
-Quyidagilarni o'zbek tilida qisqa va aniq yozing:
-1. 📊 Kurs tendensiyasi (o'sish/tushish/barqaror) va asosiy sabab
-2. 💡 Amaliy maslahat: hozir sotib olish, sotish yoki kutish kerakmi?
-3. 🔮 Qisqa muddatli prognoz (1-2 hafta)
-
-Javob qisqa bo'lsin, har bir band 1-2 jumladan iborat.`;
-  try{
-    const text=await _callGeminiDirect(prompt);
-    if(!text) throw new Error('Javob kelmadi');
-    _aiCacheSet(cacheKey,text);
-    el.innerHTML=`<div class="cd-ai-result">${text.replace(/\n/g,'<br>').replace(/\*\*(.*?)\*\*/g,'<b>$1</b>')}</div>
-      <button class="cd-ai-btn" style="border-top:1px solid var(--border)" onclick="loadCdAI(true)">
-        <svg width="14" height="14" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2.5" stroke-linecap="round"><polyline points="23 4 23 10 17 10"/><path d="M20.49 15a9 9 0 1 1-.03-8.8"/></svg>
-        Yangilash
-      </button>`;
-  }catch(e){
-    if(e.message==='NO_KEY'){
-      el.innerHTML=`<div style="padding:14px 16px">
-        <div style="font-size:12px;color:var(--text3);margin-bottom:10px"><a href="https://aistudio.google.com/app/apikey" target="_blank" style="color:var(--gold)">aistudio.google.com</a> dan bepul API key oling:</div>
-        <input id="cdAiKeyInput" type="text" placeholder="AIza..." style="width:100%;padding:9px 12px;background:var(--surface);border:1.5px solid var(--border2);border-radius:10px;color:var(--text);font-size:13px;outline:none;box-sizing:border-box;margin-bottom:8px">
-        <button onclick="const k=document.getElementById('cdAiKeyInput').value.trim();if(k){localStorage.setItem('bn_gemini_key',k);loadCdAI();}"
-          class="cd-ai-btn" style="background:linear-gradient(135deg,rgba(124,92,252,.2),rgba(124,92,252,.08))">Saqlash va tahlil qilish</button>
-      </div>`;
-    } else if(e.message==='LIMIT'){
-      el.innerHTML=`<div style="padding:14px 16px;font-size:12px;color:var(--text3)">⚡ Kunlik so'rovlar limiti tugadi. Ertaga yoki boshqa API key bilan urinib ko'ring.</div>
-        <button class="cd-ai-btn" onclick="loadCdAI(true)">Qayta urinish</button>`;
-    } else {
-      el.innerHTML=`<div style="padding:14px 16px;font-size:12px;color:var(--text3)">Xatolik: ${e.message}</div>
-        <button class="cd-ai-btn" onclick="loadCdAI(true)">Qayta urinish</button>`;
-    }
-  }
+O'zbek tilida qisqa yoz: 1) kurs tendensiyasi, 2) amaliy maslahat (sotib olish/sotish/kutish), 3) 1-2 haftalik qisqa prognoz. Har band 1-2 gap.`;
+  return runItemAI({el,ctx:'cur',prompt,cacheKey:'cur_'+cur,force,
+    isCurrent:()=>seq===_cdAIReqSeq&&_cdCur===cur&&document.getElementById('curDetailPanel')?.classList.contains('open')});
 }
 
 // ── STAVKA SOLISHTIRISH ──
+// Depozit taqqoslash depozit kalkulyatori bilan AYNAN bir formulani (CalcCore.deposit) va
+// bir xil kapitalizatsiya sozlamasini ishlatadi — oldin oddiy foiz bilan hisoblab, boshqa natija berardi.
+function _stavkaHead(extra){
+  return `<div class="bn-stamp" style="padding:4px 2px 8px">Stavkalar taxminiy · ${esc(RATES_AS_OF)}${extra?` · ${esc(extra)}`:''}</div>`;
+}
 function doStavkaDep(){
-  const amt=parseFloat(document.getElementById('sdAmt')?.value)||0;
-  const months=parseInt(document.getElementById('sdMonth')?.value)||0;
+  _syncCapToggles();
+  const amt=_num('sdAmt');
+  const months=_num('sdMonth');
   const el=document.getElementById('sdResult');
   if(!el) return;
-  if(!amt||!months){el.innerHTML='';return;}
-  const results=DEP_BANKS.map(b=>{
-    const profit=amt*(b.dep/100)*(months/12);
-    return{...b,profit,total:amt+profit};
-  }).sort((a,b)=>b.profit-a.profit);
-  el.innerHTML=`<div class="stavka-list">${results.map((b,i)=>{
+  if(!(amt>0)||!(months>0)){el.innerHTML='';return;}
+  if(!CalcCore.validTerm(months)){el.innerHTML=`<div class="stavka-empty">Muddat butun oylarda bo'lishi kerak</div>`;return;}
+  const results=CalcCore.compareDeposits(amt,months,DEP_BANKS,{capitalize:depCapitalize});
+  el.innerHTML=_stavkaHead(depCapitalize?'oylik kapitalizatsiya bilan':'kapitalizatsiyasiz')+`<div class="stavka-list">${results.map((b,i)=>{
     const medal=i===0?'🥇':i===1?'🥈':i===2?'🥉':'';
-    const minOk=amt>=b.minAmt;
     return`<div class="stavka-card${i===0?' best':''}">
       <div class="stavka-rank">${medal||i+1}</div>
       <div class="stavka-info">
-        <div class="stavka-name">${b.name}</div>
-        <div class="stavka-rate">${b.dep}% yillik${!minOk?` · min ${fmtFull(b.minAmt)} so'm`:''}</div>
+        <div class="stavka-name">${esc(b.name)}</div>
+        <div class="stavka-rate">${b.dep}% yillik · samarali ${(b.effectiveAnnual*100).toFixed(1)}%${!b.minOk?` · min ${fmtFull(b.minAmt)} so'm`:''}</div>
       </div>
       <div class="stavka-nums">
         <div class="stavka-profit">+${fmtFull(Math.round(b.profit))} so'm</div>
@@ -3368,28 +3804,23 @@ function doStavkaDep(){
   }).join('')}</div>`;
 }
 function doStavkaKred(){
-  const amt=parseFloat(document.getElementById('skAmt')?.value)||0;
-  const months=parseInt(document.getElementById('skMonth')?.value)||0;
+  const amt=_num('skAmt');
+  const months=_num('skMonth');
   const el=document.getElementById('skResult');
   if(!el) return;
-  if(!amt||!months){el.innerHTML='';return;}
-  const results=KRED_BANKS.filter(b=>amt<=b.max).map(b=>{
-    const r=b.kred/100/12;
-    const monthly=r===0?amt/months:amt*r*Math.pow(1+r,months)/(Math.pow(1+r,months)-1);
-    const total=monthly*months;
-    const overpay=total-amt;
-    return{...b,monthly,total,overpay};
-  }).sort((a,b)=>a.monthly-b.monthly);
+  if(!(amt>0)||!(months>0)){el.innerHTML='';return;}
+  if(!CalcCore.validTerm(months)){el.innerHTML=`<div class="stavka-empty">Muddat butun oylarda bo'lishi kerak</div>`;return;}
+  const results=CalcCore.compareLoans(amt,months,KRED_BANKS);
   if(!results.length){
     el.innerHTML=`<div class="stavka-empty">Bu summa uchun mos bank topilmadi</div>`;
     return;
   }
-  el.innerHTML=`<div class="stavka-list">${results.map((b,i)=>{
+  el.innerHTML=_stavkaHead('annuitet')+`<div class="stavka-list">${results.map((b,i)=>{
     const medal=i===0?'🥇':i===1?'🥈':i===2?'🥉':'';
     return`<div class="stavka-card${i===0?' best':''}">
       <div class="stavka-rank">${medal||i+1}</div>
       <div class="stavka-info">
-        <div class="stavka-name">${b.name}</div>
+        <div class="stavka-name">${esc(b.name)}</div>
         <div class="stavka-rate">${b.kred}% · ustama ${fmtFull(Math.round(b.overpay))} so'm</div>
       </div>
       <div class="stavka-nums">
@@ -3400,170 +3831,314 @@ function doStavkaKred(){
   }).join('')}</div>`;
 }
 
-// ── AI TAHLIL ──
+// ── AI TAHLIL (F6) ──
+// Tartib: 1) BankNews serveri /api/ai/analyze (hamma uchun, kalitsiz, signallar bilan);
+// 2) faqat server ishlamasa va foydalanuvchi o'z Gemini kalitini saqlagan bo'lsa — Gemini to'g'ridan.
+// Kalit URL da emas, `x-goog-api-key` sarlavhasida yuboriladi (URL loglarda qolmasin).
 let _aiCache=null;
 let _aiCacheTs=0;
-const _AI_TTL=60*60*1000; // 1 soat
+const _AI_TTL=30*60*1000; // server ham ≥30 daqiqa keshlaydi
+const AI_MODELS=['gemini-2.5-flash','gemini-2.5-flash-lite']; // eski 1.5/2.0 modellari o'chirilgan
+const AI_KEY_LS='bn_gemini_key';
 
-// Gemini API
-const _DEFAULT_GEMINI_KEY='';
-const _AI_MODELS=['gemini-1.5-flash-8b','gemini-1.5-flash','gemini-2.0-flash-lite'];
-let _modelIdx=0;
-async function _callGeminiDirect(prompt,retries=0){
-  const key=localStorage.getItem('bn_gemini_key')||_DEFAULT_GEMINI_KEY;
-  if(!key) throw new Error('NO_KEY');
-  const model=_AI_MODELS[_modelIdx%_AI_MODELS.length];
-  const ac=new AbortController(),tid=setTimeout(()=>ac.abort(),20000);
-  const r=await fetch(
-    `https://generativelanguage.googleapis.com/v1beta/models/${model}:generateContent?key=${key}`,
-    {method:'POST',headers:{'Content-Type':'application/json'},
-     body:JSON.stringify({contents:[{parts:[{text:prompt}]}],generationConfig:{maxOutputTokens:350,temperature:0.6}}),
-     signal:ac.signal}
-  );
-  clearTimeout(tid);
-  const d=await r.json();
-  if(d.error){
-    // 429 = limit. Keyingi model bilan sinab ko'r
-    if((d.error.code===429||d.error.status==='RESOURCE_EXHAUSTED')&&retries<2){
-      _modelIdx++;
-      return _callGeminiDirect(prompt,retries+1);
+function getGeminiKey(){try{return (localStorage.getItem(AI_KEY_LS)||'').trim();}catch(_){return '';}}
+function setGeminiKey(k){
+  try{if(k) localStorage.setItem(AI_KEY_LS,k); else localStorage.removeItem(AI_KEY_LS);}catch(_){}
+}
+
+// Gemini javobidagi xatoni turiga ajratish: noto'g'ri kalit / limit / boshqa
+function _geminiError(e){
+  const info=JSON.stringify(e.data?.error||'');
+  if(e.status===401||e.status===403||(e.status===400&&/API_KEY|API key/i.test(info)))
+    return new NetError('Gemini kaliti noto\'g\'ri yoki faol emas',{code:'BAD_KEY'});
+  if(e.status===429) return new NetError('Gemini kunlik limiti tugadi. Keyinroq urinib ko\'ring',{code:'LIMIT'});
+  if(e.code==='TIMEOUT') return new NetError('AI javob kutish vaqti tugadi',{code:'TIMEOUT'});
+  return new NetError('AI xizmatiga ulanib bo\'lmadi',{code:'AI',status:e.status});
+}
+
+async function _callGeminiDirect(prompt,{signal}={}){
+  const key=getGeminiKey();
+  if(!key) throw new NetError('Gemini kaliti kiritilmagan',{code:'NO_KEY'});
+  let lastErr=null;
+  for(const model of AI_MODELS){
+    try{
+      const d=await fetchJSON(`https://generativelanguage.googleapis.com/v1beta/models/${model}:generateContent`,{
+        method:'POST',timeout:25000,signal,
+        headers:{'Content-Type':'application/json','x-goog-api-key':key},
+        body:JSON.stringify({
+          contents:[{parts:[{text:prompt}]}],
+          // "thinking" o'chiriladi — aks holda qisqa token limitida bo'sh javob qaytishi mumkin
+          generationConfig:{maxOutputTokens:800,temperature:0.6,thinkingConfig:{thinkingBudget:0}},
+        }),
+      });
+      const txt=(d?.candidates?.[0]?.content?.parts||[]).map(p=>p.text||'').join('').trim();
+      if(txt) return txt;
+      lastErr=new NetError('AI bo\'sh javob qaytardi',{code:'EMPTY'});
+    }catch(e){
+      if(e.code==='ABORTED') throw e;
+      const err=_geminiError(e);
+      if(err.code==='BAD_KEY') throw err;   // boshqa model bilan ham ishlamaydi
+      lastErr=err;                           // limit/404/tarmoq — keyingi model
     }
-    throw new Error(d.error.code===429?'LIMIT':d.error.message||'Gemini xatosi');
   }
-  return d.candidates?.[0]?.content?.parts?.[0]?.text||null;
+  throw lastErr||new NetError('AI javob bermadi');
 }
-// AI natijasini localStorage da 1 soat saqlash
+
+// Server tahlili (umumiy bozor): 30 daqiqa xotirada, parallel chaqiruvlar bitta so'rovni bo'lishadi
+let _srvAI=null,_srvAIAt=0,_srvAIReq=null;
+function fetchServerAnalysis({force=false}={}){
+  if(!force&&_srvAI&&Date.now()-_srvAIAt<_AI_TTL) return Promise.resolve(_srvAI);
+  if(_srvAIReq) return _srvAIReq;
+  _srvAIReq=apiFetch('/api/ai/analyze',{timeout:30000}).then(d=>{
+    if(typeof d.analysis!=='string'||!d.analysis.trim()) throw new NetError('Tahlil bo\'sh');
+    _srvAI={analysis:d.analysis,signals:d.signals||null,ts:Number(d.ts)||Math.floor(Date.now()/1000),source:'server'};
+    _srvAIAt=Date.now();
+    return _srvAI;
+  }).finally(()=>{_srvAIReq=null;});
+  return _srvAIReq;
+}
+
+// AI matni → xavfsiz HTML: avval to'liq escape, keyin faqat oddiy <b>/<i> va **qalin** tiklanadi
+function aiTextToHtml(text){
+  return String(text||'').split(/\n+/).map(l=>l.trim()).filter(Boolean).map(l=>{
+    const h=esc(l.replace(/^#{1,6}\s*/,''))
+      .replace(/&lt;(\/?)(b|i|strong|em)&gt;/gi,'<$1$2>')
+      .replace(/\*\*(.+?)\*\*/g,'<b>$1</b>');
+    return `<p>${h}</p>`;
+  }).join('');
+}
+
+// AI natijasini localStorage da 1 soat saqlash (koin/valyuta bo'yicha)
 function _aiCacheGet(key){
-  try{const d=JSON.parse(localStorage.getItem('bn_ai_'+key)||'null');
-  if(d&&Date.now()-d.ts<3600000) return d.text;}catch(_){}return null;
+  try{
+    const d=JSON.parse(localStorage.getItem('bn_ai_'+key)||'null');
+    if(d&&typeof d.text==='string'&&Date.now()-d.ts<3600000) return d;
+  }catch(_){}
+  return null;
 }
-function _aiCacheSet(key,text){
-  try{localStorage.setItem('bn_ai_'+key,JSON.stringify({text,ts:Date.now()}));}catch(_){}
+function _aiCacheSet(key,text,note=''){
+  try{localStorage.setItem('bn_ai_'+key,JSON.stringify({text,note,ts:Date.now()}));}catch(_){}
 }
+function _aiCacheClear(){
+  try{Object.keys(localStorage).filter(k=>k.startsWith('bn_ai_')).forEach(k=>localStorage.removeItem(k));}catch(_){}
+  _aiCache=null;_aiCacheTs=0;
+}
+
+// Kalit kiritish/almashtirish/o'chirish formasi (barcha AI joylari uchun umumiy)
+function _aiKeyFormHTML(ctx,msg){
+  const has=!!getGeminiKey();
+  return `<div class="bn-ai-key" data-dirty="aiKey">
+    ${msg?`<div class="bn-ai-msg">${esc(msg)}</div>`:''}
+    <div class="bn-ai-hint"><a href="#" data-ext-url="https://aistudio.google.com/app/apikey">aistudio.google.com</a> dan bepul Gemini API kalitini oling. Kalit faqat shu qurilmada saqlanadi.</div>
+    <input class="bn-input" type="password" autocomplete="off" spellcheck="false" placeholder="${has?'Yangi kalit (AIza...)':'AIza...'}" aria-label="Gemini API kaliti">
+    <div class="bn-ai-actions">
+      <button class="bn-btn" data-ai-key-save="${ctx}">Saqlash va tahlil qilish</button>
+      ${has?`<button class="bn-link danger" data-ai-key-del="${ctx}">Kalitni o'chirish</button>`:''}
+      <button class="bn-link" data-ai-cancel="${ctx}">Bekor qilish</button>
+    </div>
+  </div>`;
+}
+function _aiLoaderHTML(txt='AI tahlil tayyorlanmoqda...'){
+  return `<div style="display:flex;align-items:center;gap:10px;padding:12px;color:var(--text2);font-size:12px">
+    <div class="spinner" style="width:18px;height:18px;border-width:2px;flex-shrink:0"></div>${esc(txt)}</div>`;
+}
+function _aiItemResultHTML(ctx,text,note){
+  return `<div class="bn-ai-text">${aiTextToHtml(text)}</div>
+    ${note?`<div class="bn-ai-note">${esc(note)}</div>`:''}
+    <div class="bn-ai-actions">
+      <button class="bn-link" data-ai-run="${ctx}" data-force="1">↻ Yangilash</button>
+      <button class="bn-link" data-ai-key="${ctx}">🔑 Gemini kaliti</button>
+    </div>
+    <div class="bn-ai-note">Bu moliyaviy maslahat emas</div>`;
+}
+// Detal oynalaridagi boshlang'ich "AI tahlil" tugmasi
+function _aiResetBtn(ctx){
+  const el=document.getElementById(ctx==='crypto'?'cdAI':'cdAIContent');
+  if(!el) return;
+  el.innerHTML=`<button class="${ctx==='crypto'?'bn-btn':'cd-ai-btn'}" data-ai-run="${ctx}" style="width:100%">🤖 AI tahlil qilish</button>`;
+}
+
+// Valyuta/koin bo'yicha AI. Server faqat umumiy bozor tahlilini beradi, shuning uchun:
+// shaxsiy kalit bo'lsa — aynan shu aktiv bo'yicha Gemini; bo'lmasa (yoki xato) — server tahlili.
+async function runItemAI({el,ctx,prompt,cacheKey,force,isCurrent}){
+  if(!force){
+    const c=_aiCacheGet(cacheKey);
+    if(c){el.innerHTML=_aiItemResultHTML(ctx,c.text,c.note);return;}
+  }
+  el.innerHTML=_aiLoaderHTML();
+  let keyErr=null;
+  if(getGeminiKey()){
+    try{
+      const t=await _callGeminiDirect(prompt);
+      if(!isCurrent()) return;
+      const note='Gemini · shaxsiy kalit';
+      _aiCacheSet(cacheKey,t,note);
+      el.innerHTML=_aiItemResultHTML(ctx,t,note);
+      return;
+    }catch(e){
+      if(!isCurrent()) return;
+      if(e.code==='BAD_KEY'){el.innerHTML=_aiKeyFormHTML(ctx,e.message+'. Kalitni qayta kiriting:');return;}
+      keyErr=e;
+    }
+  }
+  try{
+    const s=await fetchServerAnalysis({force});
+    if(!isCurrent()) return;
+    el.innerHTML=_aiItemResultHTML(ctx,s.analysis,'Umumiy bozor tahlili (BankNews serveri)');
+  }catch(e){
+    if(!isCurrent()) return;
+    if(keyErr) el.innerHTML=`<div class="bn-ai-msg">${esc(keyErr.message)}</div>
+      <div class="bn-ai-actions"><button class="bn-link" data-ai-run="${ctx}" data-force="1">↻ Qayta urinish</button><button class="bn-link" data-ai-key="${ctx}">🔑 Gemini kaliti</button></div>`;
+    else el.innerHTML=_aiKeyFormHTML(ctx,'Server tahlili hozircha mavjud emas. O\'z bepul Gemini kalitingiz bilan tahlil qilishingiz mumkin:');
+  }
+}
+
+// AI tugmalari uchun delegatsiya (inline onclick ichida kod yozilmaydi)
+const _AI_RUN={market:f=>renderAITahlil(f),cur:f=>loadCdAI(f),crypto:f=>loadCryptoAI(f)};
+function _aiOpenKeyForm(ctx,msg=''){
+  if(ctx==='market'){_aiShowKeyPrompt(document.getElementById('aiRoot'),msg);return;}
+  const el=document.getElementById(ctx==='crypto'?'cdAI':'cdAIContent');
+  if(el) el.innerHTML=_aiKeyFormHTML(ctx,msg);
+}
+document.addEventListener('click',e=>{
+  const t=e.target.closest?.('[data-ai-run],[data-ai-key],[data-ai-key-save],[data-ai-key-del],[data-ai-cancel]');
+  if(!t) return;
+  const ds=t.dataset;
+  if(ds.aiRun){_AI_RUN[ds.aiRun]?.(ds.force==='1');return;}
+  if(ds.aiKey){_aiOpenKeyForm(ds.aiKey);return;}
+  if(ds.aiKeySave){
+    const k=t.closest('.bn-ai-key')?.querySelector('input')?.value.trim()||'';
+    if(!/^[\w-]{20,}$/.test(k)){showToast('Kalit noto\'g\'ri ko\'rinishda (AIza... bilan boshlanadi)',{kind:'warn'});return;}
+    setGeminiKey(k);setFormDirty('aiKey',false);_aiCacheClear();
+    haptic('notify','success');
+    _AI_RUN[ds.aiKeySave]?.(true);
+    return;
+  }
+  if(ds.aiKeyDel){
+    setGeminiKey('');setFormDirty('aiKey',false);_aiCacheClear();
+    showToast('Gemini kaliti o\'chirildi');
+    if(ds.aiKeyDel==='market') renderAITahlil(false); else _aiResetBtn(ds.aiKeyDel);
+    return;
+  }
+  if(ds.aiCancel){
+    setFormDirty('aiKey',false);
+    if(ds.aiCancel==='market'){
+      if(_aiCache) _aiShowResult(document.getElementById('aiRoot'),_aiCache);
+      else _aiShowError(document.getElementById('aiRoot'),'Tahlil hozircha mavjud emas');
+    }else _aiResetBtn(ds.aiCancel);
+  }
+});
 
 function _buildMarketPrompt(){
   const rates=[];
   ['USD','EUR','RUB','GBP','CNY'].forEach(c=>{if(STATE.CBU[c]) rates.push(`${c}: ${fmtFull(STATE.CBU[c].rate,c==='RUB'?2:0)} so'm`);});
+  const best=(STATE.BANK_RATES.USD||[]).reduce((a,b)=>b.buy>(a?.buy||0)?b:a,null);
   const cryptos=[];
-  ['BTC','ETH','BNB','SOL','USDT'].forEach(s=>{
-    if(STATE.CRYPTO[s]) cryptos.push(`${s}: $${STATE.CRYPTO[s].usd>=1?fmt(STATE.CRYPTO[s].usd,2):STATE.CRYPTO[s].usd.toFixed(4)} (${(STATE.CRYPTO[s].change||0).toFixed(2)}%)`);
+  ['BTC','ETH','USDT'].forEach(s=>{
+    if(STATE.CRYPTO[s]) cryptos.push(`${s}: ${_fmtCoinUsd(STATE.CRYPTO[s].usd)} (${(STATE.CRYPTO[s].change||0).toFixed(2)}%)`);
   });
-  return`O'zbekiston valyuta bozori haqida qisqa professional tahlil yoz (4-5 ta gap, o'zbek tilida, oddiy foydalanuvchiga tushunarli):
+  const sig=calcTrendSignal('USD');
+  return`O'zbekiston valyuta bozori haqida qisqa tahlil yoz (4-5 gap, o'zbek tilida, oddiy matn, HTML ishlatma):
 
 Markaziy bank kurslari: ${rates.join(', ')||'ma\'lumot yo\'q'}
-Kripto bozor: ${cryptos.join(', ')||'ma\'lumot yo\'q'}
-
-Bozor holati, o'sish yoki tushish tendensiyasi, USD/UZS prognozi va qisqa maslahat ber.`;
+${best?`USD ni eng qimmat sotib oluvchi bank: ${best.name} — ${fmtFull(best.buy)} so'm\n`:''}${sig?`USD 7 kunlik o'zgarish: ${sig.change7.toFixed(2)}%\n`:''}${cryptos.length?`Kripto: ${cryptos.join(', ')}\n`:''}
+Bozor holati, USD/UZS tendensiyasi va oddiy foydalanuvchi uchun qisqa maslahat ber.`;
 }
 
-function _aiShowKeyPrompt(root){
-  root.innerHTML=`
-    <div class="ai-hero" style="padding:20px 16px 16px">
-      <div class="ai-badge"><svg width="8" height="8" viewBox="0 0 8 8"><circle cx="4" cy="4" r="4" fill="currentColor"/></svg>Gemini AI</div>
+// Gemini zaxirasi uchun signallar — trend hisobidan (oldin doim "—" edi)
+function _localSignals(){
+  const s=calcTrendSignal('USD');
+  if(!s) return null;
+  if(s.avgVolatility>0.5) return {buy:'🟡 Ehtiyot',hold:'🟢 Tavsiya',sell:'🟡 Ehtiyot'};
+  if(s.change7>2&&s.change3>0.3) return {buy:'🔴 Qimmat',hold:'🟡 Kuzatish',sell:'🟢 Qulay'};
+  if(s.change7<-1.5&&s.change3<0) return {buy:'🟢 Qulay',hold:'🟡 Kuzatish',sell:'🔴 Noqulay'};
+  return {buy:'🟡 Neytral',hold:'🟢 Barqaror',sell:'🟡 Neytral'};
+}
+
+function _aiHeroHTML(badge){
+  return `<div class="ai-hero" style="padding:20px 16px 16px">
+      <div class="ai-badge"><svg width="8" height="8" viewBox="0 0 8 8"><circle cx="4" cy="4" r="4" fill="currentColor"/></svg>${esc(badge)}</div>
       <div class="ai-title">Bozor Tahlili</div>
-    </div>
+      <div class="ai-sub">Bank va CBU ma'lumotlariga asoslangan AI xulosasi</div>
+    </div>`;
+}
+
+function _aiShowKeyPrompt(root,msg=''){
+  if(!root) return;
+  root.innerHTML=`${_aiHeroHTML('Gemini AI')}
     <div style="padding:12px 16px 80px">
-      <div style="background:var(--surface);border:1px solid var(--glass-border);border-radius:16px;padding:20px">
-        <div style="font-size:24px;text-align:center;margin-bottom:12px">🔑</div>
-        <div style="font-size:14px;font-weight:700;color:var(--text);text-align:center;margin-bottom:6px">Gemini API Key kerak</div>
-        <div style="font-size:12px;color:var(--text2);text-align:center;margin-bottom:18px;line-height:1.6">
-          <a href="https://aistudio.google.com/app/apikey" target="_blank" style="color:#ffb300">aistudio.google.com</a> dan bepul API key oling
-        </div>
-        <input id="aiKeyInput" type="text" placeholder="AIza..."
-          style="width:100%;padding:11px 14px;background:var(--bg2);border:1.5px solid var(--glass-border);border-radius:12px;color:var(--text);font-size:13px;outline:none;box-sizing:border-box;margin-bottom:10px"
-          onfocus="this.style.borderColor='var(--gold)'" onblur="this.style.borderColor='var(--glass-border)'">
-        <button onclick="
-          const k=document.getElementById('aiKeyInput').value.trim();
-          if(!k){return;}
-          localStorage.setItem('bn_gemini_key',k);
-          renderAITahlil(true);
-        " style="width:100%;padding:12px;background:linear-gradient(135deg,#ffb300,#ff9500);border:none;border-radius:12px;color:#000;font-weight:800;font-size:13px;cursor:pointer">
-          Saqlash va tahlil qilish
-        </button>
+      <div class="ai-card" style="padding:16px">
+        <div style="font-size:24px;text-align:center;margin-bottom:8px">🔑</div>
+        <div style="font-size:14px;font-weight:700;color:var(--text);text-align:center;margin-bottom:10px">Shaxsiy Gemini kaliti</div>
+        ${_aiKeyFormHTML('market',msg)}
       </div>
     </div>`;
 }
 
+let _aiSeq=0;
 async function renderAITahlil(force=false){
   const root=document.getElementById('aiRoot');
   if(!root) return;
-
-  const now=Date.now();
-  if(!force && _aiCache && (now-_aiCacheTs)<_AI_TTL){
+  const seq=++_aiSeq;
+  if(!force&&_aiCache&&(Date.now()-_aiCacheTs)<_AI_TTL){
     _aiShowResult(root,_aiCache);
     return;
   }
-
-  root.innerHTML=`
-    <div class="ai-hero" style="padding:20px 16px 16px">
-      <div class="ai-badge"><svg width="8" height="8" viewBox="0 0 8 8"><circle cx="4" cy="4" r="4" fill="currentColor"/></svg>Gemini AI</div>
-      <div class="ai-title">Bozor Tahlili</div>
-      <div class="ai-sub">Real vaqt ma'lumotlariga asoslangan AI xulosasi</div>
-    </div>
+  root.innerHTML=`${_aiHeroHTML('AI tahlil')}
     <div style="padding:12px 14px 80px">
       <div class="ai-loading">
         <div class="ai-spinner"></div>
         <div style="font-size:13px;color:var(--text2)">AI tahlil tayyorlanmoqda...</div>
-        <div style="font-size:11px;color:var(--text3)">Bu 10-15 soniya vaqt olishi mumkin</div>
+        <div style="font-size:11px;color:var(--text3)">Server uxlab qolgan bo'lsa, 30–50 soniya olishi mumkin</div>
       </div>
     </div>`;
+  const done=d=>{if(seq!==_aiSeq) return;_aiCache=d;_aiCacheTs=Date.now();_aiShowResult(root,d);};
 
-  // Gemini API to'g'ridan-to'g'ri
-  try{
-    if(!STATE.CBU.USD){try{await loadCBU();}catch(_){}}
-    if(!STATE.CRYPTO.BTC){try{await loadCrypto();}catch(_){}}
-    const analysis=await _callGeminiDirect(_buildMarketPrompt());
-    if(analysis){
-      const data={analysis,signals:{buy:'—',sell:'—',hold:'—'},ts:Math.floor(now/1000)};
-      _aiCache=data;_aiCacheTs=now;
-      _aiShowResult(root,data);
-    } else {
-      _aiShowError(root,'Javob kelmadi');
+  // 1) Server
+  let srvErr=null;
+  try{done(await fetchServerAnalysis({force}));return;}
+  catch(e){srvErr=e;}
+  if(seq!==_aiSeq) return;
+
+  // 2) Shaxsiy kalit (faqat server ishlamasa)
+  if(getGeminiKey()){
+    try{
+      if(!STATE.CBU.USD) await loadCBU();
+      const analysis=await _callGeminiDirect(_buildMarketPrompt());
+      done({analysis,signals:_localSignals(),ts:Math.floor(Date.now()/1000),source:'gemini'});
+    }catch(e){
+      if(seq!==_aiSeq) return;
+      if(e.code==='BAD_KEY') _aiShowKeyPrompt(root,e.message+'. Kalitni qayta kiriting:');
+      else _aiShowError(root,e.message);
     }
-  }catch(e){
-    if(e.message==='NO_KEY') _aiShowKeyPrompt(root);
-    else if(e.message==='LIMIT') _aiShowError(root,'⚡ Kunlik limit tugadi. Ertaga yoki boshqa API key bilan urinib ko\'ring.');
-    else _aiShowError(root,e.message||'Ulanish xatosi');
+    return;
   }
+
+  // 3) Hech qaysi yo'q — kalit taklifi
+  _aiShowKeyPrompt(root,`Server tahlili hozircha mavjud emas (${srvErr?.message||'xato'}). O'z bepul Gemini kalitingiz bilan tahlil qilishingiz mumkin:`);
 }
 
 function _aiShowResult(root,data){
-  const sig=data.signals||{buy:'—',sell:'—',hold:'—'};
-  const ts=data.ts?new Date(data.ts*1000).toLocaleTimeString('uz-UZ',{hour:'2-digit',minute:'2-digit'}):'—';
-  // Tahlil matnini paragraflashtirish
-  const paras=(data.analysis||'').split('\n').filter(l=>l.trim()).map(l=>`<p>${l}</p>`).join('');
-
-  root.innerHTML=`
-    <div class="ai-hero" style="padding:20px 16px 16px">
-      <div class="ai-badge"><svg width="8" height="8" viewBox="0 0 8 8"><circle cx="4" cy="4" r="4" fill="currentColor"/></svg>Gemini AI · ${ts}</div>
-      <div class="ai-title">Bozor Tahlili</div>
-      <div class="ai-sub">Real vaqt ma'lumotlariga asoslangan AI xulosasi</div>
-    </div>
-    <div style="padding:12px 14px 80px">
-      <!-- Signallar -->
-      <div class="ai-card">
+  if(!root) return;
+  const sig=data.signals&&typeof data.signals==='object'?data.signals:null;
+  const ts=data.ts?_fmtStamp(data.ts*1000):'';
+  const badge=(data.source==='gemini'?'Gemini · shaxsiy kalit':'BankNews AI')+(ts?` · ${ts}`:'');
+  const sigCard=sig?`<div class="ai-card">
         <div class="ai-card-hdr">
           <div class="ai-card-title">
             <svg width="12" height="12" viewBox="0 0 12 12" fill="none"><circle cx="6" cy="6" r="5" stroke="var(--green)" stroke-width="1.5"/><path d="M4 6l1.5 1.5L8 4" stroke="var(--green)" stroke-width="1.5" stroke-linecap="round"/></svg>
-            Bozor signallari
+            Bozor signallari (USD)
           </div>
         </div>
         <div class="ai-signal">
-          <div class="ai-sig-item">
-            <div class="ai-sig-val" style="color:var(--green)">${sig.buy}</div>
-            <div class="ai-sig-lbl">Sotib olish</div>
-          </div>
-          <div class="ai-sig-item">
-            <div class="ai-sig-val" style="color:var(--gold)">${sig.hold}</div>
-            <div class="ai-sig-lbl">Kutish</div>
-          </div>
-          <div class="ai-sig-item">
-            <div class="ai-sig-val" style="color:var(--red)">${sig.sell}</div>
-            <div class="ai-sig-lbl">Sotish</div>
-          </div>
+          <div class="ai-sig-item"><div class="ai-sig-val">${esc(sig.buy??'—')}</div><div class="ai-sig-lbl">Sotib olish</div></div>
+          <div class="ai-sig-item"><div class="ai-sig-val">${esc(sig.hold??'—')}</div><div class="ai-sig-lbl">Kutish</div></div>
+          <div class="ai-sig-item"><div class="ai-sig-val">${esc(sig.sell??'—')}</div><div class="ai-sig-lbl">Sotish</div></div>
         </div>
-      </div>
-      <!-- Tahlil matni -->
+      </div>`:'';
+  root.innerHTML=`${_aiHeroHTML(badge)}
+    <div style="padding:12px 14px 80px">
+      ${sigCard}
       <div class="ai-card">
         <div class="ai-card-hdr">
           <div class="ai-card-title">
@@ -3571,30 +4146,30 @@ function _aiShowResult(root,data){
             AI xulosasi
           </div>
         </div>
-        <div class="ai-body">${paras||'Tahlil mavjud emas'}</div>
+        <div class="ai-body">${aiTextToHtml(data.analysis)||'Tahlil mavjud emas'}</div>
       </div>
-      <!-- Yangilash -->
-      <button class="ai-refresh-btn" onclick="renderAITahlil(true)">
+      <button class="ai-refresh-btn" data-ai-run="market" data-force="1">
         <svg width="14" height="14" viewBox="0 0 14 14" fill="none"><path d="M12 7a5 5 0 1 1-1.5-3.54" stroke="currentColor" stroke-width="1.5" stroke-linecap="round"/><polyline points="12,2 12,5.5 8.5,5.5" stroke="currentColor" stroke-width="1.5" stroke-linecap="round" stroke-linejoin="round"/></svg>
         Yangilash
       </button>
-      <div style="font-size:10px;color:var(--text3);text-align:center;margin-top:10px">AI tahlil har 5 daqiqada yangilanadi. Bu moliyaviy maslahat emas.</div>
+      <div class="bn-ai-actions" style="justify-content:center"><button class="bn-link" data-ai-key="market">🔑 ${getGeminiKey()?'Gemini kalitini almashtirish / o\'chirish':'Shaxsiy Gemini kaliti'}</button></div>
+      <div style="font-size:10px;color:var(--text3);text-align:center;margin-top:10px">Tahlil taxminan har 30 daqiqada yangilanadi. Bu moliyaviy maslahat emas.</div>
     </div>`;
 }
 
 function _aiShowError(root,msg){
-  root.innerHTML=`
-    <div class="ai-hero" style="padding:20px 16px 16px">
-      <div class="ai-badge"><svg width="8" height="8" viewBox="0 0 8 8"><circle cx="4" cy="4" r="4" fill="currentColor"/></svg>Gemini AI</div>
-      <div class="ai-title">Bozor Tahlili</div>
-    </div>
+  if(!root) return;
+  root.innerHTML=`${_aiHeroHTML('AI tahlil')}
     <div style="padding:24px 14px 80px;text-align:center">
       <div style="font-size:32px;margin-bottom:12px">⚠️</div>
       <div style="font-size:14px;color:var(--text);margin-bottom:6px;font-weight:600">Tahlil yuklanmadi</div>
-      <div style="font-size:12px;color:var(--text2);margin-bottom:20px">${msg}</div>
-      <button class="ai-refresh-btn" onclick="renderAITahlil(true)">Qayta urinish</button>
+      <div style="font-size:12px;color:var(--text2);margin-bottom:20px">${esc(msg)}</div>
+      <button class="ai-refresh-btn" data-ai-run="market" data-force="1">Qayta urinish</button>
+      <div class="bn-ai-actions" style="justify-content:center"><button class="bn-link" data-ai-key="market">🔑 Gemini kaliti</button></div>
     </div>`;
 }
 
-// Firebase ni deferred scripts yuklanganidan keyin ishga tushirish
-window.addEventListener('load',()=>{ _initFB(); });
+
+// Kirish: Telegram ichida jim login, brauzerda faqat avval kirgan bo'lsa Firebase sessiyasini tiklash
+_initAuth();
+

@@ -1,13 +1,16 @@
 """
 asyncpg orqali PostgreSQL ulanishi.
-Connection pool: min 5, max 20 — 100k+ foydalanuvchi uchun.
 
-Agar DATABASE_URL bo'lmasa — barcha metodlar None/[] qaytaradi (graceful degradation).
+Ikki xil xatti-harakat:
+  • Bot tomoni (foydalanuvchi tracking, log) — DB bo'lmasa jimgina o'tkazib yuboradi,
+    chunki bot DB'siz ham kurslarni ko'rsata oladi.
+  • Web API tomoni — DB bo'lmasa DBUnavailable ko'taradi, handler esa 503 qaytaradi
+    (yolg'on "ok: true" emas).
 """
 import json
 import logging
-from datetime import datetime, timedelta
-from typing import Any, Dict, List, Optional
+from datetime import datetime, timedelta, timezone
+from typing import Dict, List, Optional
 
 logger = logging.getLogger(__name__)
 
@@ -20,7 +23,12 @@ except ImportError:
     logger.warning("asyncpg o'rnatilmagan — DB ishlamaydi")
 
 
-_CREATE_TABLES = """
+class DBUnavailable(RuntimeError):
+    """DB ulanmagan yoki so'rov bajarilmadi — API 503 qaytarishi kerak."""
+
+
+# Barcha buyruqlar idempotent: qayta ishga tushganda mavjud jadvallar buzilmaydi
+_SCHEMA = """
 CREATE TABLE IF NOT EXISTS users (
     user_id     BIGINT PRIMARY KEY,
     username    TEXT,
@@ -57,12 +65,6 @@ CREATE TABLE IF NOT EXISTS bank_rates (
     updated_at TIMESTAMPTZ DEFAULT NOW()
 );
 
-CREATE TABLE IF NOT EXISTS daily_rates (
-    date     DATE PRIMARY KEY,
-    rates    JSONB,
-    saved_at TIMESTAMPTZ DEFAULT NOW()
-);
-
 CREATE TABLE IF NOT EXISTS web_users (
     uid        TEXT PRIMARY KEY,
     email      TEXT,
@@ -72,6 +74,10 @@ CREATE TABLE IF NOT EXISTS web_users (
     created_at TIMESTAMPTZ DEFAULT NOW(),
     last_seen  TIMESTAMPTZ DEFAULT NOW()
 );
+-- Telegram orqali kirganlarga bot xabar yubora olishi uchun bog'lanish
+ALTER TABLE web_users ADD COLUMN IF NOT EXISTS telegram_id BIGINT;
+ALTER TABLE web_users ADD COLUMN IF NOT EXISTS username TEXT;
+CREATE INDEX IF NOT EXISTS idx_web_users_tg ON web_users(telegram_id);
 
 CREATE TABLE IF NOT EXISTS web_alerts (
     id         BIGSERIAL PRIMARY KEY,
@@ -82,6 +88,9 @@ CREATE TABLE IF NOT EXISTS web_alerts (
     created_at TIMESTAMPTZ DEFAULT NOW()
 );
 CREATE INDEX IF NOT EXISTS idx_web_alerts_uid ON web_alerts(uid);
+-- Yuborilgan ogohlantirish o'chiriladi (qayta yuborilmasin)
+ALTER TABLE web_alerts ADD COLUMN IF NOT EXISTS active BOOLEAN NOT NULL DEFAULT TRUE;
+ALTER TABLE web_alerts ADD COLUMN IF NOT EXISTS triggered_at TIMESTAMPTZ;
 
 CREATE TABLE IF NOT EXISTS web_portfolios (
     uid        TEXT PRIMARY KEY,
@@ -89,14 +98,27 @@ CREATE TABLE IF NOT EXISTS web_portfolios (
     updated_at TIMESTAMPTZ DEFAULT NOW()
 );
 
-CREATE TABLE IF NOT EXISTS rate_overrides (
-    currency   TEXT PRIMARY KEY,
-    buy        NUMERIC,
-    sell       NUMERIC,
-    updated_by TEXT,
-    updated_at TIMESTAMPTZ DEFAULT NOW()
+-- Kanal postlari: bir slot (masalan morning_rates_2026-11-17) faqat bir marta yuboriladi
+CREATE TABLE IF NOT EXISTS channel_posts (
+    slot    TEXT PRIMARY KEY,
+    sent_at TIMESTAMPTZ DEFAULT NOW()
 );
 """
+
+
+def _utcnow() -> datetime:
+    return datetime.now(timezone.utc)
+
+
+def _alert_row(row) -> Dict:
+    created = row.get("created_at")
+    return {
+        "id": row["id"],
+        "currency": row["currency"],
+        "direction": row["direction"],
+        "threshold": float(row["threshold"]),
+        "created_at": created.isoformat() if created else None,
+    }
 
 
 class Database:
@@ -107,32 +129,51 @@ class Database:
 
     async def connect(self, dsn: str):
         if not _ASYNCPG or not dsn:
-            logger.warning("DB ulanish o'tkazib yuborildi (asyncpg yo'q yoki DSN bo'sh)")
+            logger.warning("DB o'chiq (DATABASE_URL bo'sh yoki asyncpg yo'q)")
             return
         try:
+            # timeout — DB javob bermasa server ishga tushishi uzoq kutib qolmasin
             self._pool = await asyncpg.create_pool(
                 dsn,
-                min_size=5,
-                max_size=20,
+                min_size=1,
+                max_size=10,
+                timeout=10,
                 command_timeout=30,
                 max_inactive_connection_lifetime=300,
             )
             async with self._pool.acquire() as conn:
-                await conn.execute(_CREATE_TABLES)
+                await conn.execute(_SCHEMA)
             logger.info("PostgreSQL ulanish muvaffaqiyatli")
         except Exception as e:
-            logger.error(f"DB ulanish xatosi: {e}")
+            # Xato matnida DSN (parol) bo'lishi mumkin — faqat turini yozamiz
+            logger.error("DB ulanish xatosi: %s", type(e).__name__)
             self._pool = None
 
     async def close(self):
         if self._pool:
             await self._pool.close()
+            self._pool = None
             logger.info("DB ulanish yopildi")
+
+    @property
+    def available(self) -> bool:
+        return self._pool is not None
 
     def _ok(self) -> bool:
         return self._pool is not None
 
-    # ── Foydalanuvchilar ───────────────────────────────────────────────────────
+    async def _web(self, method: str, query: str, *args):
+        """Web API so'rovi: DB yo'q yoki xato bo'lsa DBUnavailable (handler 503 qaytaradi)."""
+        if self._pool is None:
+            raise DBUnavailable("DB ulanmagan")
+        try:
+            async with self._pool.acquire() as conn:
+                return await getattr(conn, method)(query, *args)
+        except Exception as e:
+            logger.error("DB so'rov xatosi (%s): %s", method, type(e).__name__)
+            raise DBUnavailable(type(e).__name__) from e
+
+    # ── Bot foydalanuvchilari ──────────────────────────────────────────────────
 
     async def add_or_update_user(
         self,
@@ -158,55 +199,28 @@ class Database:
                     user_id, username, first_name, language_code,
                 )
         except Exception as e:
-            logger.error(f"add_or_update_user: {e}")
+            logger.error("add_or_update_user: %s", type(e).__name__)
 
-    async def get_user(self, user_id) -> Optional[Dict]:
-        if not self._ok():
-            return None
-        try:
-            async with self._pool.acquire() as conn:
-                row = await conn.fetchrow("SELECT * FROM users WHERE user_id=$1", int(user_id))
-                return dict(row) if row else None
-        except Exception as e:
-            logger.error(f"get_user: {e}")
-            return None
-
-    async def get_all_active_users(self, days: int = 90) -> List[int]:
-        """Son `days` kun ichida aktiv bo'lgan user_id lar"""
-        if not self._ok():
-            return []
-        try:
-            since = datetime.utcnow() - timedelta(days=days)
-            async with self._pool.acquire() as conn:
-                rows = await conn.fetch(
-                    "SELECT user_id FROM users WHERE last_active > $1", since
-                )
-                return [r["user_id"] for r in rows]
-        except Exception as e:
-            logger.error(f"get_all_active_users: {e}")
-            return []
+    async def get_broadcast_user_ids(self, lang: str = "all", days: int = 90) -> List[int]:
+        """Son `days` kun aktiv user_id lar; til filtri SQL ichida (har user uchun alohida so'rovsiz)."""
+        since = _utcnow() - timedelta(days=days)
+        if lang and lang != "all":
+            rows = await self._web(
+                "fetch",
+                "SELECT user_id FROM users WHERE last_active > $1 AND COALESCE(language_code,'uz') = $2",
+                since, lang,
+            )
+        else:
+            rows = await self._web("fetch", "SELECT user_id FROM users WHERE last_active > $1", since)
+        return [r["user_id"] for r in rows]
 
     async def get_active_users_count(self, hours: int = 24) -> int:
-        if not self._ok():
-            return 0
-        try:
-            since = datetime.utcnow() - timedelta(hours=hours)
-            async with self._pool.acquire() as conn:
-                return await conn.fetchval(
-                    "SELECT COUNT(*) FROM users WHERE last_active > $1", since
-                )
-        except Exception as e:
-            logger.error(f"get_active_users_count: {e}")
-            return 0
+        since = _utcnow() - timedelta(hours=hours)
+        return await self._web("fetchval", "SELECT COUNT(*) FROM users WHERE last_active > $1", since) or 0
 
-    # ── Harakatlar logi ────────────────────────────────────────────────────────
+    # ── Harakatlar va xatolar logi ─────────────────────────────────────────────
 
-    async def log_user_action(
-        self,
-        user_id: int,
-        command: Optional[str] = None,
-        action: Optional[str] = None,
-    ):
+    async def log_user_action(self, user_id: int, command: Optional[str] = None, action: Optional[str] = None):
         if not self._ok():
             return
         try:
@@ -216,95 +230,38 @@ class Database:
                     user_id, command, action,
                 )
         except Exception as e:
-            logger.error(f"log_user_action: {e}")
+            logger.error("log_user_action: %s", type(e).__name__)
 
-    async def get_user_stats(self, user_id: int) -> Dict:
-        if not self._ok():
-            return {}
-        try:
-            async with self._pool.acquire() as conn:
-                total = await conn.fetchval(
-                    "SELECT COUNT(*) FROM user_actions WHERE user_id=$1", user_id
-                )
-                return {"total_actions": total or 0}
-        except Exception as e:
-            logger.error(f"get_user_stats: {e}")
-            return {}
-
-    async def get_global_stats(self) -> Dict:
-        if not self._ok():
-            return {}
-        try:
-            async with self._pool.acquire() as conn:
-                users  = await conn.fetchval("SELECT COUNT(*) FROM users")
-                active = await conn.fetchval(
-                    "SELECT COUNT(*) FROM users WHERE last_active > NOW() - INTERVAL '24 hours'"
-                )
-                return {"total_users": users or 0, "active_24h": active or 0}
-        except Exception as e:
-            logger.error(f"get_global_stats: {e}")
-            return {}
-
-    async def get_top_commands(self, limit: int = 10) -> List[Dict]:
-        if not self._ok():
-            return []
-        try:
-            async with self._pool.acquire() as conn:
-                rows = await conn.fetch(
-                    """SELECT command, COUNT(*) as cnt
-                       FROM user_actions WHERE command IS NOT NULL
-                       GROUP BY command ORDER BY cnt DESC LIMIT $1""",
-                    limit,
-                )
-                return [dict(r) for r in rows]
-        except Exception as e:
-            logger.error(f"get_top_commands: {e}")
-            return []
-
-    # ── Xatolar ───────────────────────────────────────────────────────────────
-
-    async def log_error(
-        self,
-        error_type: str,
-        error_message: str,
-        component: str = "",
-        severity: str = "error",
-    ):
+    async def log_error(self, error_type: str, error_message: str, component: str = "", severity: str = "error"):
         if not self._ok():
             return
         try:
             async with self._pool.acquire() as conn:
                 await conn.execute(
                     "INSERT INTO errors(error_type,error_message,component,severity) VALUES($1,$2,$3,$4)",
-                    error_type, error_message, component, severity,
+                    error_type, (error_message or "")[:2000], component, severity,
                 )
         except Exception as e:
-            logger.error(f"log_error: {e}")
+            logger.error("log_error: %s", type(e).__name__)
 
-    async def get_unreported_errors(self, limit: int = 20) -> List[Dict]:
-        if not self._ok():
-            return []
-        try:
-            async with self._pool.acquire() as conn:
-                rows = await conn.fetch(
-                    "SELECT * FROM errors WHERE reported=FALSE ORDER BY created_at DESC LIMIT $1",
-                    limit,
-                )
-                return [dict(r) for r in rows]
-        except Exception as e:
-            logger.error(f"get_unreported_errors: {e}")
-            return []
-
-    async def mark_all_errors_reported(self):
+    async def cleanup_old_data(self, days: int = 30):
+        """user_actions va boshqa loglar cheksiz o'smasligi uchun scheduler har kuni chaqiradi."""
         if not self._ok():
             return
         try:
+            cutoff = _utcnow() - timedelta(days=days)
             async with self._pool.acquire() as conn:
-                await conn.execute("UPDATE errors SET reported=TRUE WHERE reported=FALSE")
+                await conn.execute("DELETE FROM user_actions WHERE created_at < $1", cutoff)
+                await conn.execute("DELETE FROM errors WHERE created_at < $1", cutoff)
+                await conn.execute("DELETE FROM channel_posts WHERE sent_at < $1", cutoff)
+                await conn.execute(
+                    "DELETE FROM web_alerts WHERE active = FALSE AND triggered_at < $1", cutoff
+                )
+            logger.info("Eski ma'lumotlar tozalandi (%s kundan eski)", days)
         except Exception as e:
-            logger.error(f"mark_all_errors_reported: {e}")
+            logger.error("cleanup_old_data: %s", type(e).__name__)
 
-    # ── Bank kurslari (qo'lda kiritilgan) ─────────────────────────────────────
+    # ── Bank kurslari (admin qo'lda kiritadi: bot /admin va POST /api/admin/rate) ──
 
     async def get_bank_rates(self) -> Dict:
         if not self._ok():
@@ -312,138 +269,41 @@ class Database:
         try:
             async with self._pool.acquire() as conn:
                 rows = await conn.fetch("SELECT * FROM bank_rates")
-                return {
-                    r["currency"]: {
-                        "buy":     float(r["buy"]) if r["buy"] else 0,
-                        "sell":    float(r["sell"]) if r["sell"] else 0,
-                        "updated": r["updated_at"].strftime("%H:%M %d.%m.%Y") if r["updated_at"] else "",
-                    }
-                    for r in rows
+            return {
+                r["currency"]: {
+                    "buy": float(r["buy"]) if r["buy"] else 0,
+                    "sell": float(r["sell"]) if r["sell"] else 0,
+                    "updated": r["updated_at"].strftime("%H:%M %d.%m.%Y") if r["updated_at"] else "",
                 }
+                for r in rows
+            }
         except Exception as e:
-            logger.error(f"get_bank_rates: {e}")
+            logger.error("get_bank_rates: %s", type(e).__name__)
             return {}
 
-    async def save_bank_rate(self, currency: str, buy: float, sell: float, updated_at: str = None):
-        if not self._ok():
-            return
-        try:
-            async with self._pool.acquire() as conn:
-                await conn.execute(
-                    """INSERT INTO bank_rates(currency,buy,sell,updated_at)
-                       VALUES($1,$2,$3,NOW())
-                       ON CONFLICT(currency) DO UPDATE
-                         SET buy=$2, sell=$3, updated_at=NOW()""",
-                    currency.upper(), buy, sell,
-                )
-        except Exception as e:
-            logger.error(f"save_bank_rate: {e}")
+    async def save_bank_rate(self, currency: str, buy: float, sell: float):
+        await self._web(
+            "execute",
+            """INSERT INTO bank_rates(currency,buy,sell,updated_at)
+               VALUES($1,$2,$3,NOW())
+               ON CONFLICT(currency) DO UPDATE SET buy=$2, sell=$3, updated_at=NOW()""",
+            currency.upper(), buy, sell,
+        )
 
-    async def save_rate_override(self, currency: str, buy: float, sell: float, updated_by: str = ""):
-        if not self._ok():
-            return
-        try:
-            async with self._pool.acquire() as conn:
-                await conn.execute(
-                    """INSERT INTO rate_overrides(currency,buy,sell,updated_by,updated_at)
-                       VALUES($1,$2,$3,$4,NOW())
-                       ON CONFLICT(currency) DO UPDATE
-                         SET buy=$2, sell=$3, updated_by=$4, updated_at=NOW()""",
-                    currency.upper(), buy, sell, updated_by,
-                )
-        except Exception as e:
-            logger.error(f"save_rate_override: {e}")
+    # ── Kanal post slotlari ───────────────────────────────────────────────────
 
-    # ── Kunlik kurslar tarixi ──────────────────────────────────────────────────
+    async def claim_post_slot(self, slot: str) -> bool:
+        """Slotni atomik egallaydi: True — shu jarayon yuboradi, False — allaqachon olingan."""
+        value = await self._web(
+            "fetchval",
+            "INSERT INTO channel_posts(slot) VALUES($1) ON CONFLICT DO NOTHING RETURNING slot",
+            slot,
+        )
+        return value is not None
 
-    async def save_daily_rates(self, date: str, rates: Dict):
-        if not self._ok():
-            return
-        try:
-            async with self._pool.acquire() as conn:
-                await conn.execute(
-                    """INSERT INTO daily_rates(date,rates) VALUES($1,$2)
-                       ON CONFLICT(date) DO UPDATE SET rates=$2, saved_at=NOW()""",
-                    date, json.dumps(rates),
-                )
-        except Exception as e:
-            logger.error(f"save_daily_rates: {e}")
-
-    async def get_rates_for_date(self, date: str) -> Optional[Dict]:
-        if not self._ok():
-            return None
-        try:
-            async with self._pool.acquire() as conn:
-                row = await conn.fetchrow("SELECT rates FROM daily_rates WHERE date=$1", date)
-                return json.loads(row["rates"]) if row else None
-        except Exception as e:
-            logger.error(f"get_rates_for_date: {e}")
-            return None
-
-    async def get_latest_saved_rates(self) -> Optional[Dict]:
-        if not self._ok():
-            return None
-        try:
-            async with self._pool.acquire() as conn:
-                row = await conn.fetchrow(
-                    "SELECT rates FROM daily_rates ORDER BY date DESC LIMIT 1"
-                )
-                return json.loads(row["rates"]) if row else None
-        except Exception as e:
-            logger.error(f"get_latest_saved_rates: {e}")
-            return None
-
-    # ── Ogohlantirishlar (Telegram bot) ────────────────────────────────────────
-
-    async def get_active_alerts(self) -> List[Dict]:
-        if not self._ok():
-            return []
-        try:
-            async with self._pool.acquire() as conn:
-                rows = await conn.fetch("SELECT * FROM web_alerts ORDER BY created_at")
-                return [dict(r) for r in rows]
-        except Exception as e:
-            logger.error(f"get_active_alerts: {e}")
-            return []
-
-    async def remove_alert(self, alert_id: int):
-        if not self._ok():
-            return
-        try:
-            async with self._pool.acquire() as conn:
-                await conn.execute("DELETE FROM web_alerts WHERE id=$1", alert_id)
-        except Exception as e:
-            logger.error(f"remove_alert: {e}")
-
-    # ── Obunalar (Telegram kanallar) ───────────────────────────────────────────
-
-    async def get_subscribers(self, channel: str = "") -> List[int]:
-        """Kanal obunachilari — hozircha barcha aktiv userlarni qaytaradi"""
-        return await self.get_all_active_users()
-
-    async def remove_subscription(self, user_id: int, channel: str = ""):
-        pass  # Hozircha faqat aktiv users asosida
-
-    # ── O'yinlar (guess game) ──────────────────────────────────────────────────
-
-    async def get_guesses_for_date(self, date: str) -> List[Dict]:
-        return []
-
-    async def update_guess_results(self, date: str, results: Dict):
-        pass
-
-    # ── Eski ma'lumotlarni tozalash ────────────────────────────────────────────
-
-    async def cleanup_old_data(self, days: int = 30):
-        if not self._ok():
-            return
-        try:
-            cutoff = datetime.utcnow() - timedelta(days=days)
-            async with self._pool.acquire() as conn:
-                await conn.execute("DELETE FROM user_actions WHERE created_at < $1", cutoff)
-                await conn.execute("DELETE FROM errors WHERE created_at < $1 AND reported=TRUE", cutoff)
-        except Exception as e:
-            logger.error(f"cleanup_old_data: {e}")
+    async def release_post_slot(self, slot: str):
+        # Post umuman yuborilmagan bo'lsa slotni bo'shatamiz — keyingi tick qayta urinadi
+        await self._web("execute", "DELETE FROM channel_posts WHERE slot=$1", slot)
 
     # ── Web foydalanuvchilar ───────────────────────────────────────────────────
 
@@ -454,122 +314,107 @@ class Database:
         name: str = "",
         picture: str = "",
         provider: str = "",
+        telegram_id: Optional[int] = None,
+        username: str = "",
     ):
-        if not self._ok():
-            return
-        try:
-            async with self._pool.acquire() as conn:
-                await conn.execute(
-                    """INSERT INTO web_users(uid,email,name,picture,provider,last_seen)
-                       VALUES($1,$2,$3,$4,$5,NOW())
-                       ON CONFLICT(uid) DO UPDATE
-                         SET email=$2, name=$3, picture=$4, provider=$5, last_seen=NOW()""",
-                    uid, email, name, picture, provider,
-                )
-        except Exception as e:
-            logger.error(f"upsert_web_user: {e}")
+        # telegram_id faqat yangi qiymat kelganda yoziladi (Firebase login uni o'chirmasin)
+        await self._web(
+            "execute",
+            """INSERT INTO web_users(uid,email,name,picture,provider,telegram_id,username,last_seen)
+               VALUES($1,$2,$3,$4,$5,$6,$7,NOW())
+               ON CONFLICT(uid) DO UPDATE
+                 SET email=$2, name=$3, picture=$4, provider=$5,
+                     telegram_id=COALESCE($6, web_users.telegram_id),
+                     username=COALESCE(NULLIF($7,''), web_users.username),
+                     last_seen=NOW()""",
+            uid, email, name, picture, provider, telegram_id, username,
+        )
 
     async def get_web_user(self, uid: str) -> Optional[Dict]:
-        if not self._ok():
-            return None
-        try:
-            async with self._pool.acquire() as conn:
-                row = await conn.fetchrow("SELECT * FROM web_users WHERE uid=$1", uid)
-                return dict(row) if row else None
-        except Exception as e:
-            logger.error(f"get_web_user: {e}")
-            return None
+        row = await self._web("fetchrow", "SELECT * FROM web_users WHERE uid=$1", uid)
+        return dict(row) if row else None
 
     async def get_web_users_count(self) -> int:
-        if not self._ok():
-            return 0
-        try:
-            async with self._pool.acquire() as conn:
-                return await conn.fetchval("SELECT COUNT(*) FROM web_users")
-        except Exception as e:
-            logger.error(f"get_web_users_count: {e}")
-            return 0
+        return await self._web("fetchval", "SELECT COUNT(*) FROM web_users") or 0
 
     async def get_web_alerts_count(self) -> int:
-        if not self._ok():
-            return 0
-        try:
-            async with self._pool.acquire() as conn:
-                return await conn.fetchval("SELECT COUNT(*) FROM web_alerts")
-        except Exception as e:
-            logger.error(f"get_web_alerts_count: {e}")
-            return 0
+        return await self._web("fetchval", "SELECT COUNT(*) FROM web_alerts WHERE active") or 0
+
+    # ── Web ogohlantirishlar ───────────────────────────────────────────────────
 
     async def get_user_alerts(self, uid: str) -> List[Dict]:
-        if not self._ok():
-            return []
-        try:
-            async with self._pool.acquire() as conn:
-                rows = await conn.fetch(
-                    "SELECT * FROM web_alerts WHERE uid=$1 ORDER BY created_at", uid
-                )
-                return [dict(r) for r in rows]
-        except Exception as e:
-            logger.error(f"get_user_alerts: {e}")
-            return []
+        rows = await self._web(
+            "fetch",
+            "SELECT id, currency, direction, threshold, created_at FROM web_alerts "
+            "WHERE uid=$1 AND active ORDER BY created_at",
+            uid,
+        )
+        return [_alert_row(dict(r)) for r in rows]
 
-    async def add_user_alert(
-        self, uid: str, currency: str, direction: str, threshold: float
-    ) -> Optional[int]:
-        if not self._ok():
-            return None
-        try:
-            async with self._pool.acquire() as conn:
-                return await conn.fetchval(
-                    """INSERT INTO web_alerts(uid,currency,direction,threshold)
-                       VALUES($1,$2,$3,$4) RETURNING id""",
-                    uid, currency.upper(), direction, threshold,
-                )
-        except Exception as e:
-            logger.error(f"add_user_alert: {e}")
-            return None
+    async def count_user_alerts(self, uid: str) -> int:
+        return await self._web(
+            "fetchval", "SELECT COUNT(*) FROM web_alerts WHERE uid=$1 AND active", uid
+        ) or 0
 
-    async def delete_user_alert(self, uid: str, alert_id: int):
-        if not self._ok():
-            return
-        try:
-            async with self._pool.acquire() as conn:
-                await conn.execute(
-                    "DELETE FROM web_alerts WHERE id=$1 AND uid=$2", int(alert_id), uid
-                )
-        except Exception as e:
-            logger.error(f"delete_user_alert: {e}")
+    async def add_user_alert(self, uid: str, currency: str, direction: str, threshold: float) -> int:
+        return await self._web(
+            "fetchval",
+            "INSERT INTO web_alerts(uid,currency,direction,threshold) VALUES($1,$2,$3,$4) RETURNING id",
+            uid, currency.upper(), direction, threshold,
+        )
 
-    async def get_web_portfolio(self, uid: str) -> List:
-        if not self._ok():
-            return []
-        try:
-            async with self._pool.acquire() as conn:
-                row = await conn.fetchrow(
-                    "SELECT portfolio FROM web_portfolios WHERE uid=$1", uid
-                )
-                if not row:
-                    return []
-                val = row["portfolio"]
-                return json.loads(val) if isinstance(val, str) else (val or [])
-        except Exception as e:
-            logger.error(f"get_web_portfolio: {e}")
-            return []
+    async def delete_user_alert(self, uid: str, alert_id: int) -> bool:
+        result = await self._web(
+            "execute", "DELETE FROM web_alerts WHERE id=$1 AND uid=$2", int(alert_id), uid
+        )
+        # asyncpg "DELETE <n>" matnini qaytaradi
+        return str(result).strip() != "DELETE 0"
+
+    async def get_deliverable_alerts(self) -> List[Dict]:
+        """Faol va egasi Telegram bilan bog'langan ogohlantirishlar (bot yubora oladi)."""
+        rows = await self._web(
+            "fetch",
+            """SELECT a.id, a.uid, a.currency, a.direction, a.threshold, u.telegram_id
+               FROM web_alerts a JOIN web_users u ON u.uid = a.uid
+               WHERE a.active AND u.telegram_id IS NOT NULL
+               ORDER BY a.id""",
+        )
+        return [{**_alert_row(dict(r)), "telegram_id": r["telegram_id"]} for r in rows]
+
+    async def claim_alert(self, alert_id: int) -> bool:
+        """Ogohlantirishni atomik o'chiradi — ikki jarayon bitta xabarni ikki marta yubormaydi."""
+        value = await self._web(
+            "fetchval",
+            "UPDATE web_alerts SET active=FALSE, triggered_at=NOW() WHERE id=$1 AND active RETURNING id",
+            alert_id,
+        )
+        return value is not None
+
+    async def reactivate_alert(self, alert_id: int):
+        await self._web(
+            "execute", "UPDATE web_alerts SET active=TRUE, triggered_at=NULL WHERE id=$1", alert_id
+        )
+
+    # ── Web portfel ────────────────────────────────────────────────────────────
+
+    async def get_web_portfolio(self, uid: str) -> Dict:
+        row = await self._web(
+            "fetchrow", "SELECT portfolio, updated_at FROM web_portfolios WHERE uid=$1", uid
+        )
+        if not row:
+            return {"portfolio": [], "updated_at": None}
+        value = row["portfolio"]
+        portfolio = json.loads(value) if isinstance(value, str) else (value or [])
+        return {"portfolio": portfolio, "updated_at": row["updated_at"]}
 
     async def save_web_portfolio(self, uid: str, portfolio: List):
-        if not self._ok():
-            return
-        try:
-            async with self._pool.acquire() as conn:
-                await conn.execute(
-                    """INSERT INTO web_portfolios(uid,portfolio,updated_at)
-                       VALUES($1,$2,NOW())
-                       ON CONFLICT(uid) DO UPDATE
-                         SET portfolio=$2, updated_at=NOW()""",
-                    uid, json.dumps(portfolio),
-                )
-        except Exception as e:
-            logger.error(f"save_web_portfolio: {e}")
+        await self._web(
+            "execute",
+            """INSERT INTO web_portfolios(uid,portfolio,updated_at)
+               VALUES($1,$2,NOW())
+               ON CONFLICT(uid) DO UPDATE SET portfolio=$2, updated_at=NOW()""",
+            uid, json.dumps(portfolio, ensure_ascii=False),
+        )
 
 
 db = Database()

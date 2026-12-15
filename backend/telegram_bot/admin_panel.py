@@ -10,20 +10,16 @@ logger = logging.getLogger(__name__)
 from aiogram import types
 from aiogram.fsm.context import FSMContext
 from aiogram.fsm.state import State, StatesGroup
+from aiogram import F
 from aiogram.filters import Command
 
-from core.database import db
+from core.database import DBUnavailable, db
 
 # ── Holatlar (FSM) ─────────────────────────────────────────────────
 class BankRateStates(StatesGroup):
     waiting_currency   = State()
     waiting_buy_rate   = State()
     waiting_sell_rate  = State()
-
-
-async def get_current_rates() -> dict:
-    """Hozirgi kurslarni olish (bot.py dan chaqiriladi)"""
-    return await db.get_bank_rates()
 
 
 # ── Admin panel ────────────────────────────────────────────────────
@@ -70,7 +66,7 @@ def register_admin_handlers(dp, bot, ADMIN_ID: int, CHANNELS: list):
             return
         await _show_admin_panel(message)
 
-    @dp.callback_query(lambda c: c.data.startswith("admin_rate_"))
+    @dp.callback_query(F.data.startswith("admin_rate_"))
     async def cb_select_currency(callback: types.CallbackQuery, state: FSMContext):
         if callback.from_user.id != ADMIN_ID:
             return
@@ -132,8 +128,11 @@ def register_admin_handlers(dp, bot, ADMIN_ID: int, CHANNELS: list):
             await message.answer("❌ Sotish narxi sotib olishdan past bo'lmasligi kerak!")
             return
 
-        updated_at = datetime.now().strftime('%d.%m.%Y %H:%M')
-        await db.save_bank_rate(cur, buy, sell, updated_at)
+        try:
+            await db.save_bank_rate(cur, buy, sell)
+        except DBUnavailable:
+            await message.answer("❌ Ma'lumotlar bazasi ulanmagan — kurs saqlanmadi.")
+            return
         await state.clear()
 
         flags = {'USD':'🇺🇸','EUR':'🇪🇺','RUB':'🇷🇺'}
@@ -154,7 +153,7 @@ def register_admin_handlers(dp, bot, ADMIN_ID: int, CHANNELS: list):
             reply_markup=keyboard
         )
 
-    @dp.callback_query(lambda c: c.data == "admin_post_rates")
+    @dp.callback_query(F.data == "admin_post_rates")
     async def cb_post_rates(callback: types.CallbackQuery):
         if callback.from_user.id != ADMIN_ID:
             return
@@ -201,7 +200,7 @@ def register_admin_handlers(dp, bot, ADMIN_ID: int, CHANNELS: list):
             parse_mode="HTML"
         )
 
-    @dp.callback_query(lambda c: c.data == "admin_update_cbu")
+    @dp.callback_query(F.data == "admin_update_cbu")
     async def cb_update_cbu(callback: types.CallbackQuery):
         if callback.from_user.id != ADMIN_ID:
             return
@@ -230,7 +229,7 @@ def register_admin_handlers(dp, bot, ADMIN_ID: int, CHANNELS: list):
                 bk, sk = margins[cur]
                 buy  = round(base * bk)
                 sell = round(base * sk)
-                await db.save_bank_rate(cur, buy, sell, now)
+                await db.save_bank_rate(cur, buy, sell)
                 text += (f"{flags[cur]} <b>{cur}:</b> {base:,.2f} so'm (CBU)\n"
                          f"  Bank: {buy:,} / {sell:,} so'm\n").replace(",", " ")
 
@@ -242,10 +241,13 @@ def register_admin_handlers(dp, bot, ADMIN_ID: int, CHANNELS: list):
 
             await callback.message.answer(text, parse_mode="HTML", reply_markup=keyboard)
 
+        except DBUnavailable:
+            await callback.message.answer("❌ Ma'lumotlar bazasi ulanmagan — kurslar saqlanmadi.")
         except Exception as e:
-            await callback.message.answer(f"❌ Xato: {e}")
+            logger.error("CBU dan yangilash xatosi: %s", type(e).__name__)
+            await callback.message.answer("❌ CBU dan yuklab bo'lmadi, keyinroq urinib ko'ring.")
 
-    @dp.callback_query(lambda c: c.data == "admin_back")
+    @dp.callback_query(F.data == "admin_back")
     async def cb_admin_back(callback: types.CallbackQuery):
         if callback.from_user.id != ADMIN_ID:
             return

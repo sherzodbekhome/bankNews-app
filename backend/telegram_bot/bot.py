@@ -1,346 +1,239 @@
 ﻿"""
-BankNews Bot — asosiy kirish nuqtasi.
+BankNews — asosiy kirish nuqtasi (Render: `python -m telegram_bot.bot`, cwd = backend/).
 
-Arxitektura (100k–500k foydalanuvchi uchun):
-  • Webhook yoki polling (WEBHOOK_URL bo'lsa → webhook)
-  • aiohttp: API (/api/...) + webhook (/webhook) bir portda
-  • asyncpg connection pool (5–20)
-  • Redis distributed rate limiting
-  • APScheduler — kanal postlari (09:00, 14:00, 18:00 Toshkent)
-  • CacheUpdater — CBU/kripto 4 daqiqada yangilanadi
-  • BroadcastWorker — alohida process (Redis navbati)
+Bitta aiohttp ilova, bitta $PORT:
+  • /api/... va /health — Mini App API (backend/api_server.py)
+  • /webhook            — Telegram webhook (WEBHOOK_URL bo'lsa), secret_token bilan himoyalangan
+WEBHOOK_URL bo'lmasa — lokal polling rejimi. BOT_TOKEN bo'lmasa yoki noto'g'ri bo'lsa —
+bot o'chiriladi, API esa ishlashda davom etadi.
 
 Ishga tushirish:
     cd backend
     python -m telegram_bot.bot
 """
 import asyncio
+import hashlib
 import logging
 import os
+import signal
 import sys
+from typing import Optional
 
 # ── Path sozlash ─────────────────────────────────────────────────────────────
-_HERE = os.path.dirname(os.path.abspath(__file__))
-_ROOT = os.path.dirname(_HERE)
+_ROOT = os.path.dirname(os.path.dirname(os.path.abspath(__file__)))
 if _ROOT not in sys.path:
     sys.path.insert(0, _ROOT)
 
-from core.config import (
-    BOT_TOKEN, ADMIN_ID, CHANNELS,
-    DATABASE_URL, REDIS_URL,
-    WEBHOOK_URL, WEBHOOK_PATH,
-    LOG_LEVEL, LOG_FORMAT, LOG_FILE,
-)
+from core import config  # noqa: E402
 
 # ── Logging ───────────────────────────────────────────────────────────────────
-handlers = [logging.StreamHandler()]
-if LOG_FILE:
-    handlers.append(logging.FileHandler(LOG_FILE, encoding="utf-8"))
+_handlers = [logging.StreamHandler()]
+if config.LOG_FILE:
+    _handlers.append(logging.FileHandler(config.LOG_FILE, encoding="utf-8"))
+logging.basicConfig(level=getattr(logging, config.LOG_LEVEL, logging.INFO),
+                    format=config.LOG_FORMAT, handlers=_handlers)
+logger = logging.getLogger("banknews")
 
-logging.basicConfig(level=getattr(logging, LOG_LEVEL, logging.INFO),
-                    format=LOG_FORMAT, handlers=handlers)
-logger = logging.getLogger(__name__)
+from aiogram import Bot, Dispatcher  # noqa: E402
+from aiogram.client.default import DefaultBotProperties  # noqa: E402
+from aiogram.enums import ParseMode  # noqa: E402
+from aiogram.exceptions import TelegramUnauthorizedError  # noqa: E402
+from aiogram.fsm.storage.memory import MemoryStorage  # noqa: E402
+from aiogram.types import BotCommand, MenuButtonWebApp, WebAppInfo  # noqa: E402
+from aiogram.utils.token import TokenValidationError  # noqa: E402
+from aiohttp import web  # noqa: E402
 
-# ── Aiogram ───────────────────────────────────────────────────────────────────
-from aiogram import Bot, Dispatcher
-from aiogram.enums import ParseMode
-from aiogram.fsm.storage.memory import MemoryStorage
-from aiogram.client.default import DefaultBotProperties
-from aiogram.types import BotCommand, MenuButtonWebApp, WebAppInfo
+from backend.api_server import create_app  # noqa: E402
+from core.database import db  # noqa: E402
+from core.redis_manager import redis_mgr  # noqa: E402
+from core.scheduler_manager import scheduler  # noqa: E402
+from telegram_bot.admin_panel import register_admin_handlers  # noqa: E402
+from telegram_bot.handlers import create_bank_comparison_router, create_basic_router  # noqa: E402
+from telegram_bot.middleware import setup_middlewares  # noqa: E402
 
-# ── Core services ─────────────────────────────────────────────────────────────
-from core.database       import db
-from core.redis_manager  import redis_mgr
-from core.cache_manager  import cache_updater, CacheManager
-from core.scheduler_manager import scheduler
-
-# ── API handlers (cache uchun) ────────────────────────────────────────────────
-from backend.api_handlers import CBUHandler, CryptoHandler
-
-# ── Bot handlers ──────────────────────────────────────────────────────────────
-from telegram_bot.middleware  import setup_middlewares
-from telegram_bot.admin_panel import register_admin_handlers
-from telegram_bot.handlers    import bank_comparison_router
-
-# Mini App URL (GitHub Pages)
-MINI_APP_URL = os.getenv("MINI_APP_URL", "https://sherzodbekhome.github.io/bankNews-app/frontend/")
+BOT_COMMANDS = [
+    BotCommand(command="start", description="Botni boshlash"),
+    BotCommand(command="banklar", description="Bank kurslari taqqoslash"),
+    BotCommand(command="help", description="Yordam"),
+]
 
 
-# ── Dispatcher + Bot ──────────────────────────────────────────────────────────
-storage = MemoryStorage()
-dp = Dispatcher(storage=storage)
-bot = Bot(
-    token=BOT_TOKEN,
-    default=DefaultBotProperties(parse_mode=ParseMode.HTML),
-)
-dp.bot = bot  # admin_handler.py dan foydalanish uchun
+# ── Bot va dispatcher ─────────────────────────────────────────────────────────
 
-
-# ── Handlerlarni ro'yxatdan o'tkazish ─────────────────────────────────────────
-dp.include_router(bank_comparison_router)
-register_admin_handlers(dp, bot, ADMIN_ID, CHANNELS)
-
-
-# ── Asosiy komandalar ─────────────────────────────────────────────────────────
-@dp.message()
-async def default_handler(message):
-    from aiogram.filters import CommandStart
-    from aiogram.types import InlineKeyboardMarkup, InlineKeyboardButton
-
-    text = message.text or ""
-    if text == "/start":
-        await message.answer(
-            f"👋 Salom, <b>{message.from_user.first_name}</b>!\n\n"
-            "💱 <b>BankNews Bot</b> — O'zbekiston valyuta kurslari, bank taqqoslamalari "
-            "va kripto narxlari haqida real vaqtda ma'lumot beradi.\n\n"
-            "📲 App ni ochish uchun pastdagi tugmani bosing:",
-            reply_markup=InlineKeyboardMarkup(inline_keyboard=[[
-                InlineKeyboardButton(
-                    text="📊 BankNews App",
-                    web_app=WebAppInfo(url=MINI_APP_URL),
-                )
-            ]]),
-        )
-    elif text == "/banklar":
-        pass  # bank_comparison_router ushlaydi
-    elif text == "/help":
-        await message.answer(
-            "ℹ️ <b>Buyruqlar:</b>\n"
-            "/start — Botni boshlash\n"
-            "/banklar — Bank kurslari taqqoslash\n"
-            "/help — Yordam"
-        )
-
-
-# ── Startup postlar adminga ───────────────────────────────────────────────────
-async def _send_startup_posts_to_admin():
-    """Bot ishga tushganda 3 ta postni adminga yuborish"""
-    if not ADMIN_ID:
+def init_sentry() -> None:
+    """Sentry faqat SENTRY_DSN berilganda yoqiladi."""
+    if not config.SENTRY_DSN:
         return
-
-    # Avval oddiy ping — bot adminga yetib borishi mumkinligini tekshirish
     try:
-        await bot.send_message(ADMIN_ID, "⏳ Bot ishga tushdi, postlar tayyorlanmoqda...")
-    except Exception as e:
-        print(f"[STARTUP] Admin ga xabar yuborib bo'lmadi: {e}")
-        logger.error(f"Admin ga xabar yuborib bo'lmadi (ADMIN_ID={ADMIN_ID}): {e}")
-        return
+        import sentry_sdk
 
+        sentry_sdk.init(dsn=config.SENTRY_DSN, traces_sample_rate=0.0, send_default_pii=False)
+        logger.info("Sentry yoqildi")
+    except Exception as e:
+        logger.warning("Sentry ishga tushmadi: %s", type(e).__name__)
+
+
+async def create_bot() -> Optional[Bot]:
+    """Token bo'lmasa yoki Telegram uni rad etsa — None (API botsiz ishlaydi)."""
+    if not config.BOT_TOKEN:
+        logger.warning("BOT_TOKEN yo'q — bot o'chiq, faqat API ishlaydi")
+        return None
     try:
-        from core.scheduler_manager import scheduler
-
-        print("[STARTUP] Valyuta posti tayyorlanmoqda...")
-        text1 = await scheduler.build_currency_text()
-
-        print("[STARTUP] Kripto posti tayyorlanmoqda...")
-        text2 = await scheduler.build_crypto_metals_text()
-
-        if text1:
-            await bot.send_message(ADMIN_ID, "<b>📤 POST 1 / POST 2 — 09:35 / 12:10</b>", parse_mode="HTML", disable_web_page_preview=True)
-            await bot.send_message(ADMIN_ID, text1, parse_mode="HTML", disable_web_page_preview=True)
-            await asyncio.sleep(0.5)
-        if text2:
-            await bot.send_message(ADMIN_ID, "<b>📤 POST 3 — 18:00</b>", parse_mode="HTML", disable_web_page_preview=True)
-            await bot.send_message(ADMIN_ID, text2, parse_mode="HTML", disable_web_page_preview=True)
-        print("[STARTUP] Barcha postlar adminga yuborildi ✓")
-        logger.info("Startup postlari adminga yuborildi")
-
+        bot = Bot(token=config.BOT_TOKEN, default=DefaultBotProperties(parse_mode=ParseMode.HTML))
+    except TokenValidationError:
+        logger.error("BOT_TOKEN formati noto'g'ri — bot o'chiq, faqat API ishlaydi")
+        return None
+    try:
+        me = await asyncio.wait_for(bot.get_me(), timeout=15)
+        logger.info("Bot: @%s", me.username)
+    except TelegramUnauthorizedError:
+        logger.error("Telegram BOT_TOKEN ni rad etdi — bot o'chiq, faqat API ishlaydi")
+        await bot.session.close()
+        return None
     except Exception as e:
-        print(f"[STARTUP] Xato: {e}")
-        logger.error(f"Startup postlarini tayyorlashda xato: {e}", exc_info=True)
-        try:
-            await bot.send_message(ADMIN_ID, f"⚠️ Post yuborishda xato: <code>{e}</code>")
-        except Exception:
-            pass
+        # Tarmoq vaqtincha ishlamasa ham botni o'chirmaymiz — keyin o'zi tiklanadi
+        logger.warning("get_me tekshiruvi o'tmadi (%s) — bot baribir yoqiladi", type(e).__name__)
+    return bot
 
 
-# ── Startup / Shutdown ────────────────────────────────────────────────────────
-async def on_startup():
-    logger.info("Bot ishga tushmoqda...")
-
-    # Middlewarelar — foydalanuvchilarni DB ga saqlash, rate limiting
+def build_dispatcher(bot: Bot) -> Dispatcher:
+    dp = Dispatcher(storage=MemoryStorage())
     setup_middlewares(dp)
+    register_admin_handlers(dp, bot, config.ADMIN_ID, config.CHANNELS)
+    # Aniq Command filtrlari — catch-all handler yo'q, shuning uchun /banklar ham ishlaydi
+    dp.include_router(create_basic_router())
+    dp.include_router(create_bank_comparison_router())
+    return dp
 
-    # Core services
-    await db.connect(DATABASE_URL)
-    await redis_mgr.connect(REDIS_URL)
 
-    # Cache — fon yangilovchilar
-    # CBUHandler raw nested dict qaytaradi; formatters flat {ccy: rate} kutadi
-    async def _flat_currency():
-        raw = await CBUHandler.get_rates()
-        if not raw:
-            return None
-        return {k: v["rate"] for k, v in raw.items() if isinstance(v, dict) and "rate" in v}
-
-    cache_updater.register("currency", _flat_currency, ttl=3600, interval=240)
-    cache_updater.register("crypto",   CryptoHandler.get_crypto_prices, ttl=600, interval=280)
-
-    # Kanal scheduler
-    scheduler.init(bot, CHANNELS)
-    scheduler.start()
-
-    # Startup postlarni adminga yuborish (fon taskida — startupni to'smaslik uchun)
-    asyncio.create_task(_send_startup_posts_to_admin())
-
-    # Bot komandalarini Telegram ga ro'yxatdan o'tkazish
-    await bot.set_my_commands([
-        BotCommand(command="start",   description="Botni boshlash"),
-        BotCommand(command="banklar", description="Bank kurslari taqqoslash"),
-        BotCommand(command="help",    description="Yordam"),
-    ])
-
-    # Mini App tugmasi — asosiy menyu sifatida
+async def setup_bot_profile(bot: Bot) -> None:
     try:
+        await bot.set_my_commands(BOT_COMMANDS)
         await bot.set_chat_menu_button(
-            menu_button=MenuButtonWebApp(
-                text="📊 BankNews",
-                web_app=WebAppInfo(url=MINI_APP_URL),
-            )
+            menu_button=MenuButtonWebApp(text="📊 BankNews", web_app=WebAppInfo(url=config.MINI_APP_URL))
         )
     except Exception as e:
-        logger.warning(f"Menu button o'rnatilmadi: {e}")
-
-    logger.info(f"Bot @{(await bot.get_me()).username} tayyor")
+        logger.warning("Bot komandalari/menyu o'rnatilmadi: %s", type(e).__name__)
 
 
-async def on_shutdown():
-    logger.info("Bot to'xtatilmoqda...")
+# ── Webhook / polling ─────────────────────────────────────────────────────────
+
+def webhook_target() -> str:
+    """
+    URL ga secret'ning qisqa hash'i qo'shiladi (?v=...): Telegram getWebhookInfo secret'ni
+    ko'rsatmaydi, shuning uchun secret o'zgarsa URL ham o'zgaradi va webhook qayta o'rnatiladi.
+    """
+    fingerprint = hashlib.sha256(config.WEBHOOK_SECRET.encode()).hexdigest()[:10]
+    return f"{config.WEBHOOK_URL.rstrip('/')}{config.WEBHOOK_PATH}?v={fingerprint}"
+
+
+async def ensure_webhook(bot: Bot, dp: Dispatcher) -> None:
+    """Faqat URL yoki update turlari o'zgargan bo'lsa set_webhook; kutayotgan update'lar o'chirilmaydi."""
+    target = webhook_target()
+    allowed = dp.resolve_used_update_types()
+    try:
+        info = await bot.get_webhook_info()
+        if info.url == target and set(info.allowed_updates or []) == set(allowed):
+            logger.info("Webhook allaqachon o'rnatilgan (kutayotgan update: %s)", info.pending_update_count)
+            return
+        await bot.set_webhook(
+            target, secret_token=config.WEBHOOK_SECRET,
+            allowed_updates=allowed, drop_pending_updates=False,
+        )
+        logger.info("Webhook o'rnatildi: %s%s", config.WEBHOOK_URL.rstrip("/"), config.WEBHOOK_PATH)
+    except Exception as e:
+        logger.error("Webhook o'rnatishda xato: %s", type(e).__name__)
+
+
+async def run_polling(bot: Bot, dp: Dispatcher) -> None:
+    try:
+        await bot.delete_webhook(drop_pending_updates=False)
+        logger.info("Polling rejimi")
+        await dp.start_polling(bot, handle_signals=False, close_bot_session=False,
+                               allowed_updates=dp.resolve_used_update_types())
+    except asyncio.CancelledError:
+        raise
+    except Exception as e:
+        logger.error("Polling to'xtadi: %s — API ishlashda davom etadi", type(e).__name__)
+
+
+def register_webhook_handler(app: web.Application, bot: Bot, dp: Dispatcher) -> None:
+    from aiogram.webhook.aiohttp_server import SimpleRequestHandler
+
+    # secret_token: X-Telegram-Bot-Api-Secret-Token sarlavhasi mos kelmasa 401 — soxta update'lar o'tmaydi
+    SimpleRequestHandler(dispatcher=dp, bot=bot, secret_token=config.WEBHOOK_SECRET).register(
+        app, path=config.WEBHOOK_PATH
+    )
+
+
+# ── Servislar ─────────────────────────────────────────────────────────────────
+
+async def start_background_services(bot: Optional[Bot]) -> None:
+    scheduler.init(bot, config.CHANNELS if bot else [])
+    scheduler.start()
+    if bot:
+        await setup_bot_profile(bot)
+
+
+async def stop_services(bot: Optional[Bot]) -> None:
     scheduler.stop()
-    cache_updater.stop()
     await db.close()
     await redis_mgr.close()
-    await bot.session.close()
-    logger.info("Bot yopildi")
+    if bot:
+        await bot.session.close()
 
 
-# ── Asosiy loop ───────────────────────────────────────────────────────────────
-async def main():
-    if not BOT_TOKEN:
-        logger.error("BOT_TOKEN o'rnatilmagan! .env faylini tekshiring.")
-        sys.exit(1)
+async def wait_for_stop() -> None:
+    stop = asyncio.Event()
+    loop = asyncio.get_running_loop()
+    for sig in (signal.SIGINT, signal.SIGTERM):
+        try:
+            loop.add_signal_handler(sig, stop.set)
+        except (NotImplementedError, RuntimeError):
+            pass  # Windows: Ctrl+C KeyboardInterrupt orqali to'xtatadi
+    await stop.wait()
 
-    from aiohttp import web
-    from backend.api_server import create_app
-    from backend.auth_handler import handle_auth_verify, handle_user_me, handle_user_alerts, handle_user_portfolio
-    from backend.admin_handler import handle_admin_stats, handle_admin_broadcast, handle_admin_rate
-    from backend.ai_handler import handle_ai_analyze
 
-    # ── 1. API Serverni BIRINCHI ishga tushirish (Render port topishi uchun) ──
-    app = create_app()
-    app.router.add_post("/api/auth/verify",        handle_auth_verify)
-    app.router.add_get ("/api/user/me",             handle_user_me)
-    app.router.add_route("*", "/api/user/alerts",   handle_user_alerts)
-    app.router.add_route("*", "/api/user/portfolio", handle_user_portfolio)
-    app.router.add_get ("/api/admin/stats",         handle_admin_stats)
-    app.router.add_post("/api/admin/broadcast",     handle_admin_broadcast)
-    app.router.add_post("/api/admin/rate",          handle_admin_rate)
-    app.router.add_get ("/api/ai/analyze",          handle_ai_analyze)
+async def main() -> None:
+    init_sentry()
+    bot = await create_bot()
+    dp = build_dispatcher(bot) if bot else None
+    use_webhook = bool(bot and config.WEBHOOK_URL)
 
-    port = int(os.environ.get("PORT", 8080))
+    # DB port ochilishidan OLDIN: Render uyg'otgan birinchi so'rov 503 olmasin
+    await db.connect(config.DATABASE_URL)
+    await redis_mgr.connect(config.REDIS_URL)
+
+    app = create_app(bot=bot)
+    if use_webhook:
+        register_webhook_handler(app, bot, dp)
     runner = web.AppRunner(app)
     await runner.setup()
-    site = web.TCPSite(runner, "0.0.0.0", port)
-    await site.start()
-    logger.info(f"API server ishlamoqda: http://0.0.0.0:{port}")
+    port = int(os.environ.get("PORT", "8080"))
+    # BIND_HOST (HOST emas): ba'zi platformalar HOST ga hostname yozadi va bind buziladi
+    host = os.environ.get("BIND_HOST", "0.0.0.0")
+    await web.TCPSite(runner, host, port).start()  # yagona site — port bir marta band qilinadi
+    logger.info("Server ishlamoqda: http://%s:%s (%s)", host, port,
+                "webhook" if use_webhook else ("polling" if bot else "faqat API"))
 
-    # ── 2. Keyin bot ishga tushirish ──
-    await on_startup()
-
+    polling_task = None
     try:
-        if WEBHOOK_URL:
-            await _run_webhook()
-        else:
-            await _run_polling(runner)
+        await start_background_services(bot)
+        if use_webhook:
+            await ensure_webhook(bot, dp)
+        elif bot:
+            polling_task = asyncio.create_task(run_polling(bot, dp))
+        await wait_for_stop()
     finally:
-        await on_shutdown()
-
-
-async def _run_polling(runner=None):
-    """Polling rejimi — API server allaqachon ishga tushgan"""
-    await bot.delete_webhook(drop_pending_updates=True)
-    polling_task = asyncio.create_task(
-        dp.start_polling(bot, allowed_updates=dp.resolve_used_update_types())
-    )
-    logger.info("Polling rejimida ishlamoqda...")
-
-    stop_event = asyncio.Event()
-    import signal
-
-    def _stop(*_):
-        stop_event.set()
-
-    for sig in (signal.SIGINT, signal.SIGTERM):
-        try:
-            asyncio.get_running_loop().add_signal_handler(sig, _stop)
-        except NotImplementedError:
-            pass
-
-    await stop_event.wait()
-    polling_task.cancel()
-    if runner:
+        if polling_task:
+            polling_task.cancel()
+        await stop_services(bot)
         await runner.cleanup()
-
-
-async def _run_webhook():
-    """Production: aiohttp server — API + Webhook bir portda"""
-    from aiohttp import web
-    from aiogram.webhook.aiohttp_server import SimpleRequestHandler, setup_application
-    from backend.api_server import create_app
-    from backend.auth_handler import handle_auth_verify, handle_user_me, handle_user_alerts, handle_user_portfolio
-    from backend.admin_handler import handle_admin_stats, handle_admin_broadcast, handle_admin_rate
-    from backend.ai_handler import handle_ai_analyze
-
-    full_webhook = WEBHOOK_URL.rstrip("/") + WEBHOOK_PATH
-
-    app = create_app()
-
-    # Auth / User routes
-    app.router.add_post("/api/auth/verify",      handle_auth_verify)
-    app.router.add_get ("/api/user/me",           handle_user_me)
-    app.router.add_route("*", "/api/user/alerts", handle_user_alerts)
-    app.router.add_route("*", "/api/user/portfolio", handle_user_portfolio)
-
-    # Admin routes
-    app.router.add_get ("/api/admin/stats",      handle_admin_stats)
-    app.router.add_post("/api/admin/broadcast",  handle_admin_broadcast)
-    app.router.add_post("/api/admin/rate",       handle_admin_rate)
-
-    # AI route
-    app.router.add_get("/api/ai/analyze", handle_ai_analyze)
-
-    SimpleRequestHandler(dispatcher=dp, bot=bot).register(app, path=WEBHOOK_PATH)
-
-    port = int(os.environ.get("PORT", 8080))
-    runner = web.AppRunner(app)
-    await runner.setup()
-    site = web.TCPSite(runner, "0.0.0.0", port)
-    await site.start()
-    logger.info(f"Server ishlamoqda: http://0.0.0.0:{port}")
-
-    # Server to'liq ishga tushgandan keyin webhook o'rnatish
-    await bot.set_webhook(full_webhook, drop_pending_updates=True)
-    logger.info(f"Webhook o'rnatildi: {full_webhook}")
-
-    # Sonsiz kutish — signal kelguncha
-    stop_event = asyncio.Event()
-
-    import signal
-
-    def _stop(*_):
-        stop_event.set()
-
-    for sig in (signal.SIGINT, signal.SIGTERM):
-        try:
-            asyncio.get_running_loop().add_signal_handler(sig, _stop)
-        except NotImplementedError:
-            pass
-
-    await stop_event.wait()
-    await runner.cleanup()
+        logger.info("Server to'xtadi")
 
 
 if __name__ == "__main__":
-    asyncio.run(main())
-
-
+    try:
+        asyncio.run(main())
+    except KeyboardInterrupt:
+        pass

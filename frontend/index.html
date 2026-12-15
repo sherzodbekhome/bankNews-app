@@ -1,30 +1,52 @@
 ﻿<!DOCTYPE html>
-<html lang="uz">
+<html lang="uz" data-theme="light">
 <head>
 <meta charset="UTF-8">
-<meta name="viewport" content="width=device-width,initial-scale=1,maximum-scale=1,user-scalable=no,viewport-fit=cover">
+<!-- Kattalashtirish (zoom) ruxsat etilgan — ko'rish qobiliyati past foydalanuvchilar uchun -->
+<meta name="viewport" content="width=device-width,initial-scale=1,viewport-fit=cover">
 <meta name="description" content="O'zbekiston banklari valyuta kurslari, kripto narxlari, kalkulyator va bozor tahlili.">
+<!-- theme-color applyTheme() da samarali mavzuga qarab yangilanadi -->
 <meta name="theme-color" content="#f4f6f9">
+<meta name="color-scheme" content="light dark">
 <meta property="og:title" content="BankNews — Valyuta kurslari">
-<meta property="og:description" content="24 ta bank kursi, CBU, kripto, metallar — barchasi bir joyda.">
+<meta property="og:description" content="Tijorat banklari va Markaziy bank kurslari, kripto, metallar — barchasi bir joyda.">
 <title>BankNews — Valyuta kurslari</title>
 <link rel="manifest" href="manifest.json">
-<script defer src="https://www.gstatic.com/firebasejs/10.12.2/firebase-app-compat.js"></script>
-<script defer src="https://www.gstatic.com/firebasejs/10.12.2/firebase-auth-compat.js"></script>
-<script defer src="https://cdn.jsdelivr.net/npm/chart.js@4.4.4/dist/chart.umd.min.js"></script>
-<link href="https://fonts.googleapis.com/css2?family=Inter:wght@400;500;600;700;800&display=swap" rel="stylesheet">
-<link rel="stylesheet" href="style.css">
+<link rel="icon" href="icons/icon.svg" type="image/svg+xml">
+<link rel="apple-touch-icon" href="icons/icon-192.png">
+<script>
+/* Mavzu birinchi chizishdan OLDIN qo'llanadi — qorong'i mavzuda oq "miltillash" bo'lmasin.
+   To'liq mantiq app.js dagi getEffectiveTheme() da; bu faqat dastlabki taxmin. */
+(function(){try{
+  var t=localStorage.getItem('bn_theme'),m=localStorage.getItem('bn_theme_manual');
+  var sys=window.matchMedia&&matchMedia('(prefers-color-scheme: dark)').matches?'dark':'light';
+  var eff=(t==='system')?sys:(m&&(t==='dark'||t==='light'))?t:'light';
+  document.documentElement.setAttribute('data-theme',eff);
+  document.querySelector('meta[name=theme-color]').setAttribute('content',eff==='dark'?'#0a1628':'#f4f6f9');
+}catch(e){}})();
+</script>
+<!-- Firebase SDK bu yerda yuklanmaydi: app.js uni faqat brauzerda kirish kerak bo'lganda qo'shadi.
+     Chart.js app.js orqali grafik kerak bo'lganda lazy-load qilinadi. -->
+<!-- Chart.js grafik kerak bo'lganda app.js orqali lazy-load qilinadi. -->
+<!-- Shrift: faqat Inter (raqamlar tabular-nums bilan). CSS render'ni bloklamaydi:
+     media="print" bilan yuklanadi va tayyor bo'lgach "all" ga o'tadi. -->
+<link rel="preconnect" href="https://fonts.googleapis.com">
+<link rel="preconnect" href="https://fonts.gstatic.com" crossorigin>
+<link rel="stylesheet" href="https://fonts.googleapis.com/css2?family=Inter:wght@400;500;600;700;800&display=swap" media="print" onload="this.media='all'">
+<noscript><link rel="stylesheet" href="https://fonts.googleapis.com/css2?family=Inter:wght@400;500;600;700;800&display=swap"></noscript>
+<!-- ?v= — app.js bilan bir xil versiya: SW kesh kaliti o'zgarib, yangi CSS olinadi -->
+<link rel="stylesheet" href="style.css?v=9">
 </head>
-<body data-theme="light">
+<body>
 
 
 <!-- HEADER -->
 <div class="hdr">
   <div class="hdr-top">
-      <button id="uiBackBtn" onclick="_uiBack()" style="display:none;background:none;border:none;color:var(--text);cursor:pointer;padding:6px 10px;border-radius:10px;font-size:24px;line-height:1;margin-right:2px;flex-shrink:0">&#8249;</button>
+      <button id="uiBackBtn" onclick="_uiBack()" aria-label="Orqaga" style="display:none;min-width:40px;min-height:40px;align-items:center;justify-content:center;background:none;border:none;color:var(--text);cursor:pointer;padding:6px 10px;border-radius:10px;font-size:24px;line-height:1;margin-right:2px;flex-shrink:0">&#8249;</button>
     <div class="brand">
       <div class="brand-ico">
-        <svg viewBox="0 0 44 44" width="44" height="44" xmlns="http://www.w3.org/2000/svg">
+        <svg viewBox="0 0 44 44" width="44" height="44" xmlns="http://www.w3.org/2000/svg" aria-hidden="true" focusable="false">
           <defs>
             <linearGradient id="goldBg" x1="0" y1="0" x2="1" y2="1">
               <stop offset="0%" stop-color="#f6d96a"/>
@@ -72,14 +94,14 @@
       </div>
     </div>
     <div class="hdr-actions">
-      <div class="clock" id="clk">--:--</div>
-      <button class="icon-btn" id="themeBtn" onclick="toggleTheme()" title="Mavzu">
-  <svg id="themeSvg" viewBox="0 0 20 20" width="16" height="16" fill="none" stroke="currentColor" stroke-width="1.8" stroke-linecap="round">
+      <div class="clock" id="clk" aria-hidden="true">--:--</div>
+      <button class="icon-btn" id="themeBtn" onclick="toggleTheme()" title="Mavzu" aria-label="Yorug' / qorong'i mavzuni almashtirish">
+  <svg id="themeSvg" viewBox="0 0 20 20" width="18" height="18" fill="none" stroke="currentColor" stroke-width="1.8" stroke-linecap="round" aria-hidden="true" focusable="false">
     <path d="M17 12.5A7 7 0 0 1 7.5 3a7 7 0 1 0 9.5 9.5z"/>
   </svg>
 </button>
-      <button class="icon-btn" id="refBtn" onclick="loadAll()" title="Yangilash">↻</button>
-      <button class="auth-hdr-btn" id="authBtn" onclick="openAuthModal()" title="Profil">
+      <button class="icon-btn" id="refBtn" onclick="loadAll()" title="Yangilash" aria-label="Kurslarni yangilash"><span aria-hidden="true">↻</span></button>
+      <button class="auth-hdr-btn" id="authBtn" onclick="openAuthModal()" title="Profil" aria-label="Profil va kirish">
         <svg width="16" height="16" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round"><circle cx="12" cy="8" r="4"/><path d="M4 20c0-4 3.6-7 8-7s8 3 8 7"/></svg>
       </button>
     </div>
@@ -90,36 +112,82 @@
 <!-- BODY -->
 <div class="body">
 
-  <!-- ── VALYUTA ── -->
+  <!-- ── VALYUTA (BOSH SAHIFA) ── -->
   <div class="sec on" id="s0">
-    <div id="v-load" class="loading"><div class="spinner"></div><div class="ltxt" data-i="loading">Yuklanmoqda...</div></div>
+    <!-- Skeleton: ma'lumot kelguncha kontent shaklidagi joy egalari (spinner o'rniga) -->
+    <div id="v-load" class="home-sk" role="status" aria-live="polite">
+      <span class="sr-only" data-i="loading">Yuklanmoqda...</span>
+      <div class="cbu-head" aria-hidden="true">
+        <div class="sk sk-line" style="width:190px;height:13px"></div>
+        <div class="sk sk-line" style="width:110px"></div>
+      </div>
+      <div class="cbu-hero-grid" aria-hidden="true">
+        <div class="hc hc-sk"><div class="sk sk-line" style="width:45%"></div><div class="sk" style="height:34px;width:65%;margin:12px 0 10px"></div><div class="sk sk-line" style="width:32%"></div></div>
+        <div class="hc hc-sk"><div class="sk sk-line" style="width:60%"></div><div class="sk" style="height:24px;width:80%;margin:12px 0 8px"></div><div class="sk sk-line" style="width:40%"></div></div>
+        <div class="hc hc-sk"><div class="sk sk-line" style="width:60%"></div><div class="sk" style="height:24px;width:80%;margin:12px 0 8px"></div><div class="sk sk-line" style="width:40%"></div></div>
+      </div>
+      <div class="cbu-list" aria-hidden="true">
+        <div class="sk-row"><div class="sk sk-circle" style="width:36px;height:36px"></div><div class="sk-grow"><div class="sk sk-line" style="width:40%"></div><div class="sk sk-line" style="width:60%"></div></div><div class="sk sk-line" style="width:64px;height:16px"></div></div>
+        <div class="sk-row"><div class="sk sk-circle" style="width:36px;height:36px"></div><div class="sk-grow"><div class="sk sk-line" style="width:40%"></div><div class="sk sk-line" style="width:60%"></div></div><div class="sk sk-line" style="width:64px;height:16px"></div></div>
+        <div class="sk-row"><div class="sk sk-circle" style="width:36px;height:36px"></div><div class="sk-grow"><div class="sk sk-line" style="width:40%"></div><div class="sk sk-line" style="width:60%"></div></div><div class="sk sk-line" style="width:64px;height:16px"></div></div>
+      </div>
+    </div>
+
     <div id="v-body" style="display:none">
 
-
-      <!-- ── CBU KURSLARI ── -->
-      <div id="cbuSection" style="padding:0 14px 6px">
-        <div class="row-between">
-          <div class="flex-row">
-            <div class="label-caps" data-i="cbu_rates">Markaziy Bank</div>
-            <div style="font-size:9px;font-weight:700;padding:2px 8px;border-radius:4px;background:rgba(184,134,11,0.12);color:var(--accent);border:1px solid rgba(184,134,11,0.28);letter-spacing:.4px">CBU</div>
-          </div>
-          <div style="display:flex;align-items:center;gap:5px;font-size:9px;font-weight:700;color:var(--green);letter-spacing:.5px">
-            <span style="width:5px;height:5px;border-radius:50%;background:var(--green);box-shadow:0 0 6px var(--green);display:inline-block;animation:pulse 2s infinite"></span>LIVE
-          </div>
+      <!-- ── CBU KURSLARI: sarlavha + asosiy kartalar ── -->
+      <section id="cbuSection" class="home-block" aria-labelledby="cbuTitle">
+        <div class="cbu-head">
+          <h2 class="label-caps" id="cbuTitle" data-i="cbu_rates">Markaziy bank kurslari</h2>
+          <!-- Ma'lumot kuniga 3 marta yangilanadi — "LIVE" o'rniga aniq vaqt -->
+          <span class="upd-stamp" id="cbuUpdated"></span>
         </div>
-        <div id="cbuList"></div>
-      </div>
+        <div id="cbuHero" class="cbu-hero-grid"></div>
+      </section>
+
+      <!-- ── TEZKOR BO'LIMLAR (mobilda Portfelga ham shu yerdan kiriladi) ── -->
+      <nav class="qlinks home-block" aria-label="Bo'limlar">
+        <button type="button" class="qlink" onclick="openBankListPanel()">
+          <span class="qlink-ico" style="background:linear-gradient(135deg,#0a3b6e,#012347)" aria-hidden="true">
+            <svg viewBox="0 0 24 24" width="20" height="20" fill="none" stroke="#fff" stroke-width="2" stroke-linecap="round" stroke-linejoin="round"><path d="M3 21h18M3 10h18M5 6l7-3 7 3M4 10v11M20 10v11M8 10v11M12 10v11M16 10v11"/></svg>
+          </span>
+          <span class="qlink-lbl">Banklar</span>
+          <span class="qlink-badge" id="bankCount"></span>
+        </button>
+        <button type="button" class="qlink" onclick="openCryptoPanel()">
+          <!-- Bitcoin "₿" belgisi (oldingi doira ichidagi shakl ₽ ga o'xshab qolgan edi); rangi Banklardan farqli -->
+          <span class="qlink-ico" style="background:linear-gradient(135deg,#5a3fb0,#2e1d6b)" aria-hidden="true">
+            <svg viewBox="0 0 24 24" width="20" height="20" fill="none" stroke="#fff" stroke-width="2" stroke-linecap="round" stroke-linejoin="round"><path d="M7 5v14M7 5h5.5a3.5 3.5 0 0 1 0 7H7M7 12h6.5a3.5 3.5 0 0 1 0 7H7M9.5 3v2M12.5 3v2M9.5 19v2M12.5 19v2"/></svg>
+          </span>
+          <span class="qlink-lbl">Kripto</span>
+        </button>
+        <button type="button" class="qlink" onclick="openMetalsPanel()">
+          <span class="qlink-ico" style="background:linear-gradient(135deg,#b8860b,#7a5908)" aria-hidden="true">
+            <svg viewBox="0 0 24 24" width="20" height="20" fill="none" stroke="#fff" stroke-width="2" stroke-linecap="round"><circle cx="12" cy="12" r="8"/><path d="M12 6v2m0 8v2m-4-5h8"/></svg>
+          </span>
+          <span class="qlink-lbl">Metallar</span>
+        </button>
+        <button type="button" class="qlink" onclick="goTab('portfolio')">
+          <span class="qlink-ico" style="background:linear-gradient(135deg,#1d5a3a,#0f3a24)" aria-hidden="true">
+            <svg viewBox="0 0 24 24" width="20" height="20" fill="none" stroke="#fff" stroke-width="2" stroke-linecap="round" stroke-linejoin="round"><rect x="2" y="7" width="20" height="14" rx="2"/><path d="M16 7V5a2 2 0 0 0-2-2h-4a2 2 0 0 0-2 2v2"/><path d="M2 13h20"/></svg>
+          </span>
+          <span class="qlink-lbl">Portfel</span>
+        </button>
+      </nav>
+
+      <!-- ── BOSHQA VALYUTALAR (CBU ro'yxati — renderCBU to'ldiradi; CBU yuklanmasa xato xabari ham shu yerda) ── -->
+      <div id="cbuList" class="home-block"></div>
 
       <!-- ── 30 KUNLIK KURS GRAFIGI ── -->
-      <div class="card" style="margin:0 14px 10px">
+      <div class="card home-block">
         <div class="ch">
           <div>
-            <div class="ct" data-i="chart_title">30 Kunlik Kurs Grafigi</div>
-            <div id="chartSummary" style="font-size:10px;color:var(--text3);margin-top:2px"></div>
+            <h2 class="ct" data-i="chart_title">30 Kunlik Kurs Grafigi</h2>
+            <div id="chartSummary" class="chart-summary"></div>
           </div>
-          <div id="chartChange" style="font-size:12px;font-weight:700"></div>
+          <div id="chartChange" class="chart-change"></div>
         </div>
-        <div class="chart-ctrl">
+        <div class="chart-ctrl" role="group" aria-label="Grafik valyutasi">
           <button class="ccbtn on" onclick="setChartCur('USD',this)">USD</button>
           <button class="ccbtn" onclick="setChartCur('EUR',this)">EUR</button>
           <button class="ccbtn" onclick="setChartCur('RUB',this)">RUB</button>
@@ -134,72 +202,18 @@
         </div>
       </div>
 
-      <!-- ── FEATURE ROWS (AvtoPilot uslubi) ── -->
-      <div class="frow-list">
-        <div class="frow" onclick="document.getElementById('cbuSection').scrollIntoView({behavior:'smooth'})">
-          <div class="frow-ico" style="background:linear-gradient(135deg,#0a3b6e,#012347)">
-            <svg viewBox="0 0 24 24" fill="none" stroke="#fff" stroke-width="2" stroke-linecap="round" stroke-linejoin="round">
-              <rect x="2" y="7" width="20" height="14" rx="2"/><path d="M16 7V5a2 2 0 0 0-2-2h-4a2 2 0 0 0-2 2v2"/><line x1="12" y1="12" x2="12" y2="16"/><line x1="10" y1="14" x2="14" y2="14"/>
-            </svg>
-          </div>
-          <div class="frow-txt">
-            <div class="frow-name">Markaziy Bank Kurslari</div>
-            <div class="frow-sub">CBU · Rasmiy valyuta kurslari</div>
-          </div>
-          <div class="frow-chev">›</div>
-        </div>
-        <div class="frow" onclick="openBankListPanel()">
-          <div class="frow-ico" style="background:linear-gradient(135deg,#0a3b6e,#012347)">
-            <svg viewBox="0 0 24 24" fill="none" stroke="#fff" stroke-width="2" stroke-linecap="round" stroke-linejoin="round">
-              <path d="M3 21h18M3 10h18M5 6l7-3 7 3M4 10v11M20 10v11M8 10v11M12 10v11M16 10v11"/>
-            </svg>
-          </div>
-          <div class="frow-txt">
-            <div class="frow-name">Tijorat banklari</div>
-            <div class="frow-sub">24 ta bank · Sotib olish & Sotish</div>
-          </div>
-          <div class="frow-chev">›</div>
-        </div>
-        <div class="frow" onclick="openCryptoPanel()">
-          <div class="frow-ico" style="background:linear-gradient(135deg,#0a3b6e,#012347)">
-            <svg viewBox="0 0 24 24" fill="none" stroke="#fff" stroke-width="2" stroke-linecap="round"><circle cx="12" cy="12" r="9"/><path d="M9 9h1.5a1.5 1.5 0 0 1 0 3H9m0-3v6m0-3h3"/></svg>
-          </div>
-          <div class="frow-txt">
-            <div class="frow-name">P2P & Kripto</div>
-            <div class="frow-sub">Binance P2P · USDT/UZS</div>
-          </div>
-          <div class="frow-chev">›</div>
-        </div>
-        <div class="frow" onclick="openMetalsPanel()">
-          <div class="frow-ico" style="background:linear-gradient(135deg,#b8860b,#7a5908)">
-            <svg viewBox="0 0 24 24" fill="none" stroke="#fff" stroke-width="2" stroke-linecap="round"><circle cx="12" cy="12" r="8"/><path d="M12 6v2m0 8v2m-4-5h8"/></svg>
-          </div>
-          <div class="frow-txt">
-            <div class="frow-name">Qimmatbaho metallar</div>
-            <div class="frow-sub">Oltin, kumush, platina</div>
-          </div>
-          <div class="frow-chev">›</div>
-        </div>
-      </div>
-
-
     </div>
   </div>
 
   <!-- ── KRIPTO ── -->
+  <!-- Kripto ro'yxati faqat #cryptoPanel da. Bu yerdagi nusxa bir xil id'lar (c-load, cgrid...) tufayli
+       mobil panelni buzardi (F1) — endi faqat panelni ochuvchi tugma qoldi. -->
   <div class="sec" id="s1">
     <div class="section-pad">
-      <!-- Qidiruv -->
-      <div class="crypto-search-wrap">
-        <input id="csearchInput" class="crypto-search" type="text" placeholder="🔍 Koin qidirish..." oninput="renderCrypto()" autocomplete="off" spellcheck="false">
-      </div>
-      <!-- Yuklanish -->
-      <div id="c-load" style="padding:40px;text-align:center;color:var(--text3);font-size:13px">
-        ⏳ Yuklanmoqda...
-      </div>
-      <!-- Ro'yxat -->
-      <div id="c-body" style="display:none">
-        <div id="cgrid"></div>
+      <div class="bn-empty">
+        <div style="font-size:28px;margin-bottom:8px">₿</div>
+        Kripto narxlari va P2P kurslari alohida panelda
+        <button class="bn-retry" onclick="openCryptoPanel()">Kripto bozorini ochish</button>
       </div>
     </div>
   </div>
@@ -214,32 +228,32 @@
         <div class="calc-hero-badge" id="calcModeBadge">Valyuta</div>
       </div>
       <!-- Mode sub-tabs -->
-      <div class="ctabs">
-        <button class="ctab on" onclick="setCalcMode('valyuta')">
+      <div class="ctabs" role="group" aria-label="Kalkulyator turi">
+        <button class="ctab on" data-mode="valyuta" aria-pressed="true" onclick="setCalcMode('valyuta')">
           <svg width="14" height="14" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round"><path d="M8 3H5a2 2 0 0 0-2 2v3m18 0V5a2 2 0 0 0-2-2h-3M3 16v3a2 2 0 0 0 2 2h3m8 0h3a2 2 0 0 0 2-2v-3"/></svg> Valyuta
         </button>
-        <button class="ctab" onclick="setCalcMode('kredit')">
+        <button class="ctab" data-mode="kredit" aria-pressed="false" onclick="setCalcMode('kredit')">
           <svg width="14" height="14" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round"><rect x="2" y="5" width="20" height="14" rx="2"/><line x1="2" y1="10" x2="22" y2="10"/></svg> Kredit
         </button>
-        <button class="ctab" onclick="setCalcMode('depozit')">
+        <button class="ctab" data-mode="depozit" aria-pressed="false" onclick="setCalcMode('depozit')">
           <svg width="14" height="14" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round"><path d="M19 9c0 4-3 7-7 7s-7-3-7-7V5h14v4z"/><line x1="12" y1="16" x2="12" y2="21"/><line x1="8" y1="21" x2="16" y2="21"/></svg> Depozit
         </button>
-        <button class="ctab" onclick="setCalcMode('stavkadep')">
+        <button class="ctab" data-mode="stavkadep" aria-pressed="false" onclick="setCalcMode('stavkadep')">
           <svg width="14" height="14" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round"><polyline points="23 6 13.5 15.5 8.5 10.5 1 18"/><polyline points="17 6 23 6 23 12"/></svg> Depozit ↗
         </button>
-        <button class="ctab" onclick="setCalcMode('stavkakred')">
+        <button class="ctab" data-mode="stavkakred" aria-pressed="false" onclick="setCalcMode('stavkakred')">
           <svg width="14" height="14" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round"><rect x="2" y="5" width="20" height="14" rx="2"/><line x1="2" y1="10" x2="22" y2="10"/><line x1="6" y1="14" x2="10" y2="14"/></svg> Kredit ↘
         </button>
-        <button class="ctab" onclick="setCalcMode('maosh')">
+        <button class="ctab" data-mode="maosh" aria-pressed="false" onclick="setCalcMode('maosh')">
           <svg width="14" height="14" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round"><rect x="2" y="7" width="20" height="14" rx="2"/><path d="M16 7V5a2 2 0 0 0-2-2h-4a2 2 0 0 0-2 2v2"/><line x1="12" y1="12" x2="12" y2="16"/><line x1="10" y1="14" x2="14" y2="14"/></svg> Maosh
         </button>
-        <button class="ctab" onclick="setCalcMode('bankcomp')">
+        <button class="ctab" data-mode="bankcomp" aria-pressed="false" onclick="setCalcMode('bankcomp')">
           <svg width="14" height="14" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round"><rect x="3" y="9" width="18" height="12" rx="2"/><path d="M3 9l9-6 9 6"/></svg> Bank
         </button>
-        <button class="ctab" onclick="setCalcMode('maqsad')">
+        <button class="ctab" data-mode="maqsad" aria-pressed="false" onclick="setCalcMode('maqsad')">
           <svg width="14" height="14" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round"><circle cx="12" cy="12" r="10"/><circle cx="12" cy="12" r="6"/><circle cx="12" cy="12" r="2"/></svg> Maqsad
         </button>
-        <button class="ctab" onclick="setCalcMode('foyda')">
+        <button class="ctab" data-mode="foyda" aria-pressed="false" onclick="setCalcMode('foyda')">
           <svg width="14" height="14" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round"><polyline points="23 6 13.5 15.5 8.5 10.5 1 18"/><polyline points="17 6 23 6 23 12"/></svg> Foyda/Zarar
         </button>
       </div>
@@ -255,7 +269,7 @@
           <!-- Currency picker + amount in one block -->
           <div class="vcalc-picker-row">
             <div class="vcalc-cur-pick" onclick="openCpick('fc')">
-              <div class="vcalc-cur-ico" id="fcIco"><img src="https://flagcdn.com/h40/us.png" width="32" height="22" style="border-radius:4px;object-fit:cover;display:block" loading="lazy"></div>
+              <div class="vcalc-cur-ico" id="fcIco"><img src="flags/us.svg" width="22" height="22" alt="" style="border-radius:50%;object-fit:cover;display:block"></div>
               <div class="vcalc-cur-code" id="fcVal">USD</div>
               <div class="vcalc-cur-arr">▾</div>
             </div>
@@ -275,7 +289,7 @@
         <!-- Swap button -->
         <div class="vcalc-swap-row">
           <div class="vcalc-line"></div>
-          <button class="vcalc-swpbtn" onclick="doSwap()" title="Almashtirish">
+          <button class="vcalc-swpbtn" onclick="doSwap()" title="Almashtirish" aria-label="Almashtirish">
             <svg width="16" height="16" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2.5" stroke-linecap="round" stroke-linejoin="round"><path d="M7 16V4m0 0L3 8m4-4l4 4"/><path d="M17 8v12m0 0l4-4m-4 4l-4-4"/></svg>
           </button>
           <div class="vcalc-line"></div>
@@ -286,11 +300,11 @@
           <div class="vcalc-lbl">Natija</div>
           <div class="vcalc-picker-row">
             <div class="vcalc-cur-pick" onclick="openCpick('tc')">
-              <div class="vcalc-cur-ico" id="tcIco"><img src="https://flagcdn.com/h40/uz.png" width="32" height="22" style="border-radius:4px;object-fit:cover;display:block" loading="lazy"></div>
+              <div class="vcalc-cur-ico" id="tcIco"><img src="flags/uz.svg" width="22" height="22" alt="" style="border-radius:50%;object-fit:cover;display:block"></div>
               <div class="vcalc-cur-code" id="tcVal">UZS</div>
               <div class="vcalc-cur-arr">▾</div>
             </div>
-            <button onclick="copyResult()" style="margin-left:auto;background:rgba(255,255,255,.06);border:1px solid rgba(255,255,255,.1);border-radius:10px;color:var(--text3);font-size:10px;padding:6px 10px;cursor:pointer;font-weight:700;font-family:'Inter',sans-serif;transition:all .14s;display:flex;align-items:center;gap:5px" title="Nusxalash"><svg width="12" height="12" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2.5" stroke-linecap="round" stroke-linejoin="round"><rect x="9" y="9" width="13" height="13" rx="2"/><path d="M5 15H4a2 2 0 0 1-2-2V4a2 2 0 0 1 2-2h9a2 2 0 0 1 2 2v1"/></svg> Nusxa</button>
+            <button onclick="copyResult()" style="margin-left:auto;background:rgba(255,255,255,.06);border:1px solid rgba(255,255,255,.1);border-radius:10px;color:var(--text3);font-size:10px;padding:6px 10px;cursor:pointer;font-weight:700;font-family:'Inter',sans-serif;transition:all .14s;display:flex;align-items:center;gap:5px" title="Nusxalash" aria-label="Nusxalash"><svg width="12" height="12" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2.5" stroke-linecap="round" stroke-linejoin="round"><rect x="9" y="9" width="13" height="13" rx="2"/><path d="M5 15H4a2 2 0 0 1-2-2V4a2 2 0 0 1 2-2h9a2 2 0 0 1 2 2v1"/></svg> Nusxa</button>
           </div>
           <div class="vcalc-from-val" id="resfrom">—</div>
           <div class="vcalc-result" id="resto">—</div>
@@ -334,7 +348,7 @@
             <button class="kqb" onclick="kqa('kAmt',100000000)">100M</button>
           </div>
           <div class="flbl mt-12">Muddati (oy)</div>
-          <input class="kinput" type="number" id="kMonth" placeholder="36" value="36" oninput="doKredit()">
+          <input class="kinput" type="number" id="kMonth" placeholder="36" value="36" min="1" max="600" step="1" inputmode="numeric" oninput="doKredit()">
           <div class="kqrow">
             <button class="kqb" onclick="kqa('kMonth',12)">12 oy</button>
             <button class="kqb" onclick="kqa('kMonth',24)">24 oy</button>
@@ -342,19 +356,25 @@
             <button class="kqb" onclick="kqa('kMonth',60)">60 oy</button>
           </div>
           <div class="flbl mt-12">Yillik foiz stavkasi (%)</div>
-          <input class="kinput" type="number" id="kRate" placeholder="24" value="24" oninput="doKredit()">
+          <input class="kinput" type="number" id="kRate" placeholder="24" value="24" min="0" step="0.1" inputmode="decimal" oninput="doKredit()">
           <div class="kqrow">
+            <button class="kqb" onclick="kqa('kRate',0)" title="Foizsiz muddatli to'lov" aria-label="0% — foizsiz muddatli to'lov">0%</button>
             <button class="kqb" onclick="kqa('kRate',18)">18%</button>
             <button class="kqb" onclick="kqa('kRate',24)">24%</button>
             <button class="kqb" onclick="kqa('kRate',28)">28%</button>
-            <button class="kqb" onclick="kqa('kRate',32)">32%</button>
           </div>
+          <div class="flbl mt-12">To'lov turi</div>
+          <div class="kqrow" role="group" aria-label="To'lov turi">
+            <button class="kqb on" id="kType-ann" onclick="setKreditType('annuity')">Annuitet (teng)</button>
+            <button class="kqb" id="kType-diff" onclick="setKreditType('differential')">Differensial (kamayuvchi)</button>
+          </div>
+          <div class="bn-calc-err" id="kErr" role="alert" style="display:none"></div>
           <div class="kres" id="kRes">
-            <div class="krow2"><span class="kk"><svg width="13" height="13" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2.5" stroke-linecap="round" stroke-linejoin="round"><path d="M12 1v22M17 5H9.5a3.5 3.5 0 0 0 0 7h5a3.5 3.5 0 0 1 0 7H6"/></svg>Oylik annuitet to'lovi</span><span class="kv" id="kMonthly">—</span></div>
+            <div class="krow2"><span class="kk"><svg width="13" height="13" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2.5" stroke-linecap="round" stroke-linejoin="round"><path d="M12 1v22M17 5H9.5a3.5 3.5 0 0 0 0 7h5a3.5 3.5 0 0 1 0 7H6"/></svg><span id="kMonthlyLbl">Oylik annuitet to'lovi</span></span><span class="kv" id="kMonthly">—</span></div>
             <div class="krow2"><span class="kk"><svg width="13" height="13" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2.5" stroke-linecap="round" stroke-linejoin="round"><path d="M12 1v22M17 5H9.5a3.5 3.5 0 0 0 0 7h5a3.5 3.5 0 0 1 0 7H6"/></svg>Jami to'lov majburiyati</span><span class="kv" id="kTotal">—</span></div>
-            <div class="krow2"><span class="kk" class="text-red"><svg width="13" height="13" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2.5" stroke-linecap="round" stroke-linejoin="round"><line x1="19" y1="5" x2="5" y2="19"/><circle cx="6.5" cy="6.5" r="2.5"/><circle cx="17.5" cy="17.5" r="2.5"/></svg>Jami foiz yuklamasi</span><span class="kv" id="kInterest" class="text-red">—</span></div>
+            <div class="krow2"><span class="kk text-red"><svg width="13" height="13" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2.5" stroke-linecap="round" stroke-linejoin="round"><line x1="19" y1="5" x2="5" y2="19"/><circle cx="6.5" cy="6.5" r="2.5"/><circle cx="17.5" cy="17.5" r="2.5"/></svg>Jami foiz yuklamasi</span><span class="kv text-red" id="kInterest">—</span></div>
             <div class="krow2"><span class="kk"><svg width="13" height="13" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2.5" stroke-linecap="round" stroke-linejoin="round"><polyline points="23 6 13.5 15.5 8.5 10.5 1 18"/><polyline points="17 6 23 6 23 12"/></svg>Foiz xarajatlarining ulushi</span><span class="kv" id="kPct">—</span></div>
-            <button class="kqb" onclick="toggleSchedule()" id="schedBtn" style="width:100%;margin-top:10px;padding:8px;display:flex;align-items:center;justify-content:center;gap:6px"><svg width="13" height="13" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2.5" stroke-linecap="round" stroke-linejoin="round"><rect x="3" y="4" width="18" height="18" rx="2"/><line x1="16" y1="2" x2="16" y2="6"/><line x1="8" y1="2" x2="8" y2="6"/><line x1="3" y1="10" x2="21" y2="10"/></svg>Annuitet to'lov jadvali ▼</button>
+            <button class="kqb" onclick="toggleSchedule()" id="schedBtn" style="width:100%;margin-top:10px;padding:8px;display:flex;align-items:center;justify-content:center;gap:6px"><svg width="13" height="13" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2.5" stroke-linecap="round" stroke-linejoin="round"><rect x="3" y="4" width="18" height="18" rx="2"/><line x1="16" y1="2" x2="16" y2="6"/><line x1="8" y1="2" x2="8" y2="6"/><line x1="3" y1="10" x2="21" y2="10"/></svg><span id="schedBtnTxt">To'lov jadvali ▼</span></button>
             <div id="kSchedule" style="display:none;margin-top:8px;overflow-x:auto"></div>
           </div>
       </div>
@@ -372,7 +392,7 @@
             <button class="kqb" onclick="kqa('dAmt',100000000)">100M</button>
           </div>
           <div class="flbl mt-12">Muddat (oy)</div>
-          <input class="kinput" type="number" id="dMonth" placeholder="12" value="12" oninput="doDepozit()">
+          <input class="kinput" type="number" id="dMonth" placeholder="12" value="12" min="1" max="600" step="1" inputmode="numeric" oninput="doDepozit()">
           <div class="kqrow">
             <button class="kqb" onclick="kqa('dMonth',3)">3 oy</button>
             <button class="kqb" onclick="kqa('dMonth',6)">6 oy</button>
@@ -387,10 +407,17 @@
             <button class="kqb" onclick="kqa('dRate',25)">25%</button>
             <button class="kqb" onclick="kqa('dRate',28)">28%</button>
           </div>
+          <div class="flbl mt-12">Foiz kapitalizatsiyasi</div>
+          <div class="kqrow" role="group" aria-label="Foiz kapitalizatsiyasi">
+            <button class="kqb on" data-cap="1" onclick="setDepCapitalize(true)">Har oy qo'shiladi</button>
+            <button class="kqb" data-cap="0" onclick="setDepCapitalize(false)">Qo'shilmaydi</button>
+          </div>
+          <div class="bn-calc-err" id="dErr" role="alert" style="display:none"></div>
           <div class="kres" id="dRes">
-            <div class="krow2"><span class="kk" class="text-green"><svg width="13" height="13" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2.5" stroke-linecap="round" stroke-linejoin="round"><polyline points="23 6 13.5 15.5 8.5 10.5 1 18"/><polyline points="17 6 23 6 23 12"/></svg>Hisoblangan foiz daromadi</span><span class="kv" id="dProfit" class="text-green">—</span></div>
+            <div class="krow2"><span class="kk text-green"><svg width="13" height="13" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2.5" stroke-linecap="round" stroke-linejoin="round"><polyline points="23 6 13.5 15.5 8.5 10.5 1 18"/><polyline points="17 6 23 6 23 12"/></svg>Hisoblangan foiz daromadi</span><span class="kv text-green" id="dProfit">—</span></div>
             <div class="krow2"><span class="kk"><svg width="13" height="13" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2.5" stroke-linecap="round" stroke-linejoin="round"><path d="M12 1v22M17 5H9.5a3.5 3.5 0 0 0 0 7h5a3.5 3.5 0 0 1 0 7H6"/></svg>Muddat oxiridagi jami summa</span><span class="kv" id="dTotal">—</span></div>
             <div class="krow2"><span class="kk"><svg width="13" height="13" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2.5" stroke-linecap="round" stroke-linejoin="round"><line x1="19" y1="5" x2="5" y2="19"/><circle cx="6.5" cy="6.5" r="2.5"/><circle cx="17.5" cy="17.5" r="2.5"/></svg>Samarali yillik foiz stavkasi</span><span class="kv" id="dEff">—</span></div>
+            <div class="krow2"><span class="kk">Butun muddatdagi o'sish</span><span class="kv" id="dGrowth">—</span></div>
           </div>
       </div>
     </div>
@@ -416,15 +443,17 @@
             <button class="kqb" onclick="kqa('mAmt',5000000)">5M</button>
             <button class="kqb" onclick="kqa('mAmt',10000000)">10M</button>
           </div>
-          <div id="mWarn" style="display:none;align-items:center;gap:6px;background:rgba(255,71,87,.1);border:1px solid rgba(255,71,87,.25);border-radius:9px;padding:8px 11px;margin-top:8px;font-size:11px;color:var(--red)"><svg width="13" height="13" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2.5" stroke-linecap="round" stroke-linejoin="round" style="flex-shrink:0"><path d="M10.29 3.86L1.82 18a2 2 0 0 0 1.71 3h16.94a2 2 0 0 0 1.71-3L13.71 3.86a2 2 0 0 0-3.42 0z"/><line x1="12" y1="9" x2="12" y2="13"/><line x1="12" y1="17" x2="12.01" y2="17"/></svg> Minimal ish haqidan (980 000 so'm) past!</div>
+          <div id="mWarn" style="display:none;align-items:center;gap:6px;background:rgba(255,71,87,.1);border:1px solid rgba(255,71,87,.25);border-radius:9px;padding:8px 11px;margin-top:8px;font-size:11px;color:var(--red)"><svg width="13" height="13" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2.5" stroke-linecap="round" stroke-linejoin="round" style="flex-shrink:0"><path d="M10.29 3.86L1.82 18a2 2 0 0 0 1.71 3h16.94a2 2 0 0 0 1.71-3L13.71 3.86a2 2 0 0 0-3.42 0z"/><line x1="12" y1="9" x2="12" y2="13"/><line x1="12" y1="17" x2="12.01" y2="17"/></svg> <span id="mWarnTxt">Eng kam ish haqidan past</span></div>
           <div class="kres" id="mRes">
-            <div class="krow2"><span class="kk" class="text-green"><svg width="13" height="13" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2.5" stroke-linecap="round" stroke-linejoin="round"><polyline points="20 6 9 17 4 12"/></svg>Netto ish haqi (qo'lga beriladi)</span><span class="kv" id="mNetto" class="text-green">—</span></div>
-            <div class="krow2"><span class="kk" class="text-red"><svg width="13" height="13" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2.5" stroke-linecap="round" stroke-linejoin="round"><path d="M3 22h18M3 10l9-8 9 8M9 22V12h6v10"/></svg>Jismoniy shaxs daromad solig'i (12%)</span><span class="kv" id="mTax" class="text-red">—</span></div>
-            <div class="krow2"><span class="kk" class="text-red"><svg width="13" height="13" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2.5" stroke-linecap="round" stroke-linejoin="round"><path d="M20.84 4.61a5.5 5.5 0 0 0-7.78 0L12 5.67l-1.06-1.06a5.5 5.5 0 0 0-7.78 7.78l1.06 1.06L12 21.23l7.78-7.78 1.06-1.06a5.5 5.5 0 0 0 0-7.78z"/></svg>INPS — ijtimoiy sug'urta (8%)</span><span class="kv" id="mInps" class="text-red">—</span></div>
+            <div class="krow2"><span class="kk text-green"><svg width="13" height="13" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2.5" stroke-linecap="round" stroke-linejoin="round"><polyline points="20 6 9 17 4 12"/></svg>Netto ish haqi (qo'lga beriladi)</span><span class="kv text-green" id="mNetto">—</span></div>
+            <div class="krow2"><span class="kk text-red"><svg width="13" height="13" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2.5" stroke-linecap="round" stroke-linejoin="round"><path d="M3 22h18M3 10l9-8 9 8M9 22V12h6v10"/></svg>Daromad solig'i (JShDS, 12%)</span><span class="kv text-red" id="mTax">—</span></div>
+            <!-- INPS 0,1% alohida ushlanmaydi — u 12% soliqning ichidan pensiya hisobvarag'iga o'tkaziladi -->
+            <div class="krow2"><span class="kk"><svg width="13" height="13" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2.5" stroke-linecap="round" stroke-linejoin="round"><path d="M20.84 4.61a5.5 5.5 0 0 0-7.78 0L12 5.67l-1.06-1.06a5.5 5.5 0 0 0-7.78 7.78l1.06 1.06L12 21.23l7.78-7.78 1.06-1.06a5.5 5.5 0 0 0 0-7.78z"/></svg>└ shundan INPS (0.1%)</span><span class="kv" id="mInps">—</span></div>
             <div class="krow2" style="border-top:1px dashed var(--border);padding-top:8px;margin-top:4px"><span class="kk"><svg width="13" height="13" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2.5" stroke-linecap="round" stroke-linejoin="round"><line x1="12" y1="1" x2="12" y2="23"/><path d="M17 5H9.5a3.5 3.5 0 0 0 0 7h5a3.5 3.5 0 0 1 0 7H6"/></svg>Brutto ish haqi (belgilangan)</span><span class="kv" id="mBrutto">—</span></div>
             <div id="mCurrRows"></div>
             <div class="krow2"><span class="kk"><svg width="13" height="13" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2.5" stroke-linecap="round" stroke-linejoin="round"><rect x="3" y="4" width="18" height="18" rx="2"/><line x1="16" y1="2" x2="16" y2="6"/><line x1="8" y1="2" x2="8" y2="6"/><line x1="3" y1="10" x2="21" y2="10"/></svg>Yillik mehnat haqi</span><span class="kv" id="mYearly">—</span></div>
             <div class="krow2"><span class="kk"><svg width="13" height="13" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2.5" stroke-linecap="round" stroke-linejoin="round"><rect x="3" y="4" width="18" height="18" rx="2"/><line x1="16" y1="2" x2="16" y2="6"/><line x1="8" y1="2" x2="8" y2="6"/><line x1="3" y1="10" x2="21" y2="10"/></svg>O'rtacha kunlik ish haqi</span><span class="kv" id="mDaily">—</span></div>
+            <div class="bn-stamp" id="mTaxNote" style="padding-top:8px"></div>
           </div>
         </div>
       </div>
@@ -530,9 +559,10 @@
         </div>
       </div>
     </div>
-  </div>
 
     <!-- ── Depozit solishtirish ── -->
+    <!-- Oldin bu yerda #s2 erta yopilardi: stavka bo'limlari #s2 dan tashqarida qolib, boshqa tablarda ham
+         ko'rinardi va keyingi </div> asosiy konteynerni yopib qo'yardi. #s2 endi stavkakred dan keyin yopiladi. -->
     <div id="calc-stavkadep" style="display:none">
       <div class="stavka-hero">
         <div class="stavka-hero-icon">
@@ -553,16 +583,22 @@
           <button class="kqb" onclick="kqa('sdAmt',100000000)">100M</button>
         </div>
         <div class="flbl">Muddat (oy)</div>
-        <input class="kinput" type="number" id="sdMonth" value="12" oninput="doStavkaDep()">
+        <input class="kinput" type="number" id="sdMonth" value="12" min="1" max="600" step="1" inputmode="numeric" oninput="doStavkaDep()">
         <div class="kqrow">
           <button class="kqb" onclick="kqa('sdMonth',3)">3 oy</button>
           <button class="kqb" onclick="kqa('sdMonth',6)">6 oy</button>
           <button class="kqb" onclick="kqa('sdMonth',12)">12 oy</button>
           <button class="kqb" onclick="kqa('sdMonth',24)">24 oy</button>
         </div>
+        <!-- Depozit kalkulyatori bilan umumiy sozlama — ikkala tab bir xil natija beradi -->
+        <div class="flbl">Foiz kapitalizatsiyasi</div>
+        <div class="kqrow" role="group" aria-label="Foiz kapitalizatsiyasi">
+          <button class="kqb on" data-cap="1" onclick="setDepCapitalize(true)">Har oy qo'shiladi</button>
+          <button class="kqb" data-cap="0" onclick="setDepCapitalize(false)">Qo'shilmaydi</button>
+        </div>
       </div>
       <div id="sdResult"></div>
-      <div class="stavka-note">* Ma'lumotlar taxminiy. Bankka murojaat qiling.</div>
+      <div class="stavka-note">* Stavkalar taxminiy (2026 holatiga). Aniq shartlarni bankdan so'rang.</div>
     </div>
 
     <!-- ── Kredit solishtirish ── -->
@@ -586,7 +622,7 @@
           <button class="kqb" onclick="kqa('skAmt',100000000)">100M</button>
         </div>
         <div class="flbl">Muddat (oy)</div>
-        <input class="kinput" type="number" id="skMonth" value="36" oninput="doStavkaKred()">
+        <input class="kinput" type="number" id="skMonth" value="36" min="1" max="600" step="1" inputmode="numeric" oninput="doStavkaKred()">
         <div class="kqrow">
           <button class="kqb" onclick="kqa('skMonth',12)">12 oy</button>
           <button class="kqb" onclick="kqa('skMonth',24)">24 oy</button>
@@ -595,7 +631,7 @@
         </div>
       </div>
       <div id="skResult"></div>
-      <div class="stavka-note">* Ma'lumotlar taxminiy. Bankka murojaat qiling.</div>
+      <div class="stavka-note">* Stavkalar taxminiy (2026 holatiga), annuitet bo'yicha. Aniq shartlarni bankdan so'rang.</div>
     </div>
 
   </div>
@@ -681,7 +717,7 @@
 
       <!-- Premium CTA — AvtoPilot uslubi -->
       <div class="soz-section">
-        <div class="soz-prem-cta" onclick="goTab(8)">
+        <div class="soz-prem-cta" onclick="goTab('premium')">
           <div class="soz-prem-cta-ico">
             <svg width="28" height="28" viewBox="0 0 24 24" fill="none" stroke="rgba(255,255,255,.95)" stroke-width="2" stroke-linecap="round" stroke-linejoin="round">
               <path d="M2 19h20M2 19l3-9 5 4 2-7 2 7 5-4 3 9"/>
@@ -704,7 +740,7 @@
           <div class="soz-cat-line" style="background:var(--purple)"></div>
           <div class="soz-cat-lbl" data-i="soz_account">Hisob</div>
         </div>
-        <div class="soz-profile-card" onclick="goTab(5)">
+        <div class="soz-profile-card" onclick="goTab('profile')">
           <div class="soz-profile-avatar">
             <svg width="26" height="26" viewBox="0 0 24 24" fill="none" stroke="rgba(255,255,255,.9)" stroke-width="2" stroke-linecap="round" stroke-linejoin="round">
               <circle cx="12" cy="8" r="4"/><path d="M4 20c0-4 3.6-7 8-7s8 3 8 7"/>
@@ -790,7 +826,7 @@
             </div>
             <div class="soz-chev">›</div>
           </a>
-          <div class="soz-row" onclick="goTab(5)">
+          <div class="soz-row" onclick="goTab('profile')">
             <div class="soz-row-l">
               <div class="soz-row-ico" style="background:linear-gradient(135deg,rgba(255,71,87,.2),rgba(255,71,87,.06));color:var(--red)">
                 <svg width="20" height="20" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round">
@@ -964,50 +1000,53 @@
 
 </div>
 
-<!-- BOTTOM NAV — Domo uslubi -->
-<div class="bnav">
+<!-- BOTTOM NAV (mobil) / SIDEBAR (desktop)
+     Yo'naltirish bo'lim NOMI bo'yicha: goTab('portfolio'). data-tab — eski raqamli indeks
+     (boshqa kod hali o'qiydi), data-nav — bo'lim nomi. Yorliqlar data-nav-i orqali
+     qisqa matnda tarjima qilinadi (applyLang uzun sarlavha bilan almashtirmasin). -->
+<nav class="bnav" aria-label="Asosiy bo'limlar">
 
-  <!-- Valyuta -->
-  <button class="nb on" data-tab="0" onclick="goTab(0)">
-    <svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round">
+  <!-- Kurslar (bosh sahifa) -->
+  <button class="nb on" data-tab="0" data-nav="home" onclick="goTab('home')" aria-current="page">
+    <svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" aria-hidden="true" focusable="false">
       <path d="M7 16V4m0 0L3 8m4-4l4 4"/>
       <path d="M17 8v12m0 0l4-4m-4 4l-4-4"/>
     </svg>
-    <span data-i="t0">Valyuta</span>
+    <span data-nav-i="home">Kurslar</span>
   </button>
 
-  <!-- Kripto — faqat desktop sidebar da ko'rinadi -->
-  <button class="nb nb-desktop" data-tab="1" onclick="goTab(1)">
-    <svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round">
+  <!-- Kripto — faqat desktop sidebar da ko'rinadi (mobilda bosh sahifadagi plitka orqali) -->
+  <button class="nb nb-desktop" data-tab="1" data-nav="crypto" onclick="goTab('crypto')">
+    <svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" aria-hidden="true" focusable="false">
       <path d="M12 2L2 7l10 5 10-5-10-5z"/>
       <path d="M2 17l10 5 10-5"/>
       <path d="M2 12l10 5 10-5"/>
     </svg>
-    <span data-i="t1">Kripto</span>
+    <span data-nav-i="crypto">Kripto</span>
   </button>
 
-  <!-- Metallar — faqat desktop sidebar da ko'rinadi -->
-  <button class="nb nb-desktop" data-tab="4" onclick="goTab(4)">
-    <svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round">
-      <circle cx="12" cy="12" r="9"/>
-      <path d="M12 6v6l4 2"/>
+  <!-- Metallar — desktop sidebar; bo'sh sahifa emas, metallar paneli ochiladi -->
+  <button class="nb nb-desktop" data-tab="4" data-nav="metals" onclick="goTab('metals')">
+    <svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" aria-hidden="true" focusable="false">
+      <circle cx="12" cy="12" r="8"/>
+      <path d="M12 6v2m0 8v2m-4-5h8"/>
     </svg>
-    <span data-i="t3">Metallar</span>
+    <span data-nav-i="metals">Metallar</span>
   </button>
 
   <!-- AI Tahlil -->
-  <button class="nb" data-tab="6" onclick="goTab(6)">
-    <svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.8" stroke-linecap="round">
+  <button class="nb" data-tab="6" data-nav="ai" onclick="goTab('ai')">
+    <svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.8" stroke-linecap="round" aria-hidden="true" focusable="false">
       <path d="M10 3l1.5 4 4 1.5-4 1.5L10 14l-1.5-4-4-1.5 4-1.5z"/>
       <path d="M18.5 2l1 2.5 2.5 1-2.5 1-1 2.5-1-2.5-2.5-1 2.5-1z"/>
     </svg>
-    <span data-i="nav_ai">AI Tahlil</span>
+    <span data-nav-i="ai">AI Tahlil</span>
   </button>
 
-  <!-- Hisob — markaziy ko'tarilgan tugma (Domo uslubi, faqat mobil) -->
-  <button class="nb-center" data-tab="2" onclick="goTab(2)">
-    <div class="nb-center-ico">
-      <svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round">
+  <!-- Hisob — markaziy ko'tarilgan tugma (faqat mobil) -->
+  <button class="nb-center" data-tab="2" data-nav="calc" onclick="goTab('calc')">
+    <span class="nb-center-ico" aria-hidden="true">
+      <svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" focusable="false">
         <rect x="3" y="2" width="18" height="20" rx="3"/>
         <rect x="6" y="5" width="12" height="4" rx="1.5"/>
         <circle cx="8" cy="14" r="1.5" fill="currentColor" stroke="none"/>
@@ -1017,13 +1056,13 @@
         <circle cx="12" cy="19" r="1.5" fill="currentColor" stroke="none"/>
         <rect x="14.5" y="17" width="3" height="3.5" rx="1" fill="currentColor" stroke="none"/>
       </svg>
-    </div>
-    <span data-i="t2">Hisob</span>
+    </span>
+    <span data-nav-i="calc">Hisob</span>
   </button>
 
-  <!-- Kalkulyator — faqat desktop sidebar da ko'rinadi (nb-center o'rniga) -->
-  <button class="nb nb-desktop" data-tab="2" onclick="goTab(2)">
-    <svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round">
+  <!-- Kalkulyator — faqat desktop sidebar da (nb-center o'rniga) -->
+  <button class="nb nb-desktop" data-tab="2" data-nav="calc" onclick="goTab('calc')">
+    <svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" aria-hidden="true" focusable="false">
       <rect x="3" y="2" width="18" height="20" rx="3"/>
       <rect x="6" y="5" width="12" height="4" rx="1.5"/>
       <circle cx="8" cy="14" r="1.5" fill="currentColor" stroke="none"/>
@@ -1033,50 +1072,52 @@
       <circle cx="12" cy="19" r="1.5" fill="currentColor" stroke="none"/>
       <rect x="14.5" y="17" width="3" height="3.5" rx="1" fill="currentColor" stroke="none"/>
     </svg>
-    <span data-i="t2">Kalkulyator</span>
+    <span data-nav-i="calc_long">Kalkulyator</span>
   </button>
 
-  <!-- Portfel — faqat desktop sidebar da ko'rinadi -->
-  <button class="nb nb-desktop" data-tab="3" onclick="goTab(3)">
-    <svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round">
-      <path d="M21 16V8a2 2 0 0 0-1-1.73l-7-4a2 2 0 0 0-2 0l-7 4A2 2 0 0 0 3 8v8a2 2 0 0 0 1 1.73l7 4a2 2 0 0 0 2 0l7-4A2 2 0 0 0 21 16z"/>
+  <!-- Portfel — desktop sidebar; mobilda bosh sahifadagi "Portfel" plitkasi -->
+  <button class="nb nb-desktop" data-tab="3" data-nav="portfolio" onclick="goTab('portfolio')">
+    <svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true" focusable="false">
+      <rect x="2" y="7" width="20" height="14" rx="2"/>
+      <path d="M16 7V5a2 2 0 0 0-2-2h-4a2 2 0 0 0-2 2v2"/>
+      <path d="M2 13h20"/>
     </svg>
-    <span>Portfel</span>
+    <span data-nav-i="portfolio">Portfel</span>
   </button>
 
   <!-- Sozlamalar -->
-  <button class="nb" data-tab="7" onclick="goTab(7)">
-    <svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.8" stroke-linecap="round">
+  <button class="nb" data-tab="7" data-nav="settings" onclick="goTab('settings')">
+    <svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.8" stroke-linecap="round" aria-hidden="true" focusable="false">
       <circle cx="12" cy="12" r="3"/>
       <path d="M19.4 15a1.65 1.65 0 0 0 .33 1.82l.06.06a2 2 0 0 1-2.83 2.83l-.06-.06a1.65 1.65 0 0 0-1.82-.33 1.65 1.65 0 0 0-1 1.51V21a2 2 0 0 1-4 0v-.09A1.65 1.65 0 0 0 9 19.4a1.65 1.65 0 0 0-1.82.33l-.06.06a2 2 0 0 1-2.83-2.83l.06-.06A1.65 1.65 0 0 0 4.68 15a1.65 1.65 0 0 0-1.51-1H3a2 2 0 0 1 0-4h.09A1.65 1.65 0 0 0 4.6 9a1.65 1.65 0 0 0-.33-1.82l-.06-.06a2 2 0 0 1 2.83-2.83l.06.06A1.65 1.65 0 0 0 9 4.68a1.65 1.65 0 0 0 1-1.51V3a2 2 0 0 1 4 0v.09a1.65 1.65 0 0 0 1 1.51 1.65 1.65 0 0 0 1.82-.33l.06-.06a2 2 0 0 1 2.83 2.83l-.06.06A1.65 1.65 0 0 0 19.4 9a1.65 1.65 0 0 0 1.51 1H21a2 2 0 0 1 0 4h-.09a1.65 1.65 0 0 0-1.51 1z"/>
     </svg>
-    <span data-i="nav_settings">Sozlamalar</span>
+    <span data-nav-i="settings">Sozlamalar</span>
   </button>
 
   <!-- Profil -->
-  <button class="nb" data-tab="5" onclick="goTab(5)">
-    <svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.8" stroke-linecap="round">
+  <button class="nb" data-tab="5" data-nav="profile" onclick="goTab('profile')">
+    <svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.8" stroke-linecap="round" aria-hidden="true" focusable="false">
       <circle cx="12" cy="8" r="4"/>
       <path d="M4 20c0-4 3.6-7 8-7s8 3 8 7"/>
     </svg>
-    <span>Profil</span>
+    <span data-nav-i="profile">Profil</span>
   </button>
 
-</div>
+</nav>
 
 <!-- ── VALYUTA DETAIL FULL-SCREEN PANEL ── -->
-<div class="fullpanel" id="curDetailPanel">
+<div class="fullpanel" id="curDetailPanel" role="dialog" aria-modal="true" aria-labelledby="cdCurCode" aria-hidden="true">
   <div class="bs-topbar">
-    <button class="bs-back-btn" onclick="closeCurDetail()">
-      <svg width="22" height="22" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2.2" stroke-linecap="round" stroke-linejoin="round"><line x1="19" y1="12" x2="5" y2="12"/><polyline points="12 19 5 12 12 5"/></svg>
+    <button class="bs-back-btn" onclick="closeCurDetail()" aria-label="Orqaga">
+      <svg aria-hidden="true" focusable="false" width="22" height="22" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2.2" stroke-linecap="round" stroke-linejoin="round"><line x1="19" y1="12" x2="5" y2="12"/><polyline points="12 19 5 12 12 5"/></svg>
     </button>
     <div class="bs-topbar-info">
       <div class="bsheet-title" id="cdCurCode">USD</div>
       <div class="text-dim" id="cdCurFullName">AQSH dollari</div>
     </div>
-    <div id="cdLiveRate" style="font-family:'JetBrains Mono',monospace;font-size:14px;font-weight:800;color:var(--green)"></div>
+    <div id="cdLiveRate" class="cd-live-rate"></div>
   </div>
-  <div class="fullpanel-body" style="padding:0 0 calc(env(safe-area-inset-bottom,16px)+72px)">
+  <div class="fullpanel-body" style="padding:0 0 calc(env(safe-area-inset-bottom,0px) + 24px)">
 
     <!-- Kurs va o'zgarish -->
     <div class="cd-rate-hero">
@@ -1085,16 +1126,21 @@
     </div>
 
     <!-- Davr tanlash -->
-    <div class="cd-period-tabs">
-      <button class="cd-ptab on" onclick="setCdPeriod(7,this)">7 kun</button>
-      <button class="cd-ptab" onclick="setCdPeriod(14,this)">2 hafta</button>
-      <button class="cd-ptab" onclick="setCdPeriod(30,this)">1 oy</button>
-      <button class="cd-ptab" onclick="setCdPeriod(90,this)">3 oy</button>
+    <div class="cd-period-tabs" role="group" aria-label="Grafik davri">
+      <button class="cd-ptab on" aria-pressed="true" onclick="setCdPeriod(7,this)">7 kun</button>
+      <button class="cd-ptab" aria-pressed="false" onclick="setCdPeriod(14,this)">2 hafta</button>
+      <button class="cd-ptab" aria-pressed="false" onclick="setCdPeriod(30,this)">1 oy</button>
+      <button class="cd-ptab" aria-pressed="false" onclick="setCdPeriod(90,this)">3 oy</button>
     </div>
 
-    <!-- Shamsimon (candlestick-style) chart -->
+    <!-- Shamsimon (candlestick-style) chart. Tarix yo'q bo'lsa canvas O'CHIRILMAYDI —
+         ustidan #cdChartEmpty qoplamasi ko'rsatiladi (aks holda keyingi valyutada grafik buzilardi). -->
     <div class="cd-chart-wrap">
-      <canvas id="cdChart"></canvas>
+      <canvas id="cdChart" role="img" aria-label="Kurs grafigi"></canvas>
+      <div class="cd-chart-empty" id="cdChartEmpty" hidden>
+        <b>Grafik uchun tarix hali yo'q</b>
+        <span>Bu valyuta bo'yicha kunlik kurslar hozircha yig'ilmagan. Joriy CBU kursi yuqorida ko'rsatilgan.</span>
+      </div>
     </div>
 
     <!-- Min / Max / O'rtacha -->
@@ -1119,7 +1165,7 @@
 
     <!-- Kalkulyatorda hisoblash -->
     <div style="padding:0 14px 16px">
-      <button class="cd-calc-btn" onclick="closeCurDetail();goTab(2);setCalcMode('valyuta')">
+      <button class="cd-calc-btn" onclick="closeCurDetail();goTab('calc');setCalcMode('valyuta')">
         <svg width="15" height="15" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2.5" stroke-linecap="round" stroke-linejoin="round"><rect x="4" y="2" width="16" height="20" rx="2"/><line x1="8" y1="6" x2="16" y2="6"/><line x1="8" y1="10" x2="16" y2="10"/><line x1="8" y1="14" x2="12" y2="14"/></svg>
         Kalkulyatorda hisoblash
       </button>
@@ -1129,16 +1175,15 @@
 </div>
 
 <!-- ── METALLAR FULL-SCREEN PANEL ── -->
-<div class="fullpanel" id="metalsPanel">
+<div class="fullpanel" id="metalsPanel" role="dialog" aria-modal="true" aria-label="Qimmatbaho metallar" aria-hidden="true">
   <div class="bs-topbar">
-    <button class="bs-back-btn" onclick="closeMetalsPanel()">
+    <button class="bs-back-btn" onclick="closeMetalsPanel()" aria-label="Orqaga">
       <svg width="22" height="22" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2.2" stroke-linecap="round" stroke-linejoin="round"><line x1="19" y1="12" x2="5" y2="12"/><polyline points="12 19 5 12 12 5"/></svg>
     </button>
     <div class="bs-topbar-info">
       <div class="bsheet-title" data-i="metals_title">Qimmatbaho Metallar</div>
       <div class="text-dim">Oltin · Kumush · Platina</div>
     </div>
-    <div class="clive" style="flex-shrink:0"><span class="dot"></span>LIVE</div>
   </div>
   <div class="fullpanel-body">
     <div id="m-load" class="loading"><div class="spinner"></div><div class="ltxt" data-i="loading">Yuklanmoqda...</div></div>
@@ -1155,9 +1200,9 @@
 </div>
 
 <!-- ── KRIPTO FULL-SCREEN PANEL ── -->
-<div class="fullpanel" id="cryptoPanel">
+<div class="fullpanel" id="cryptoPanel" role="dialog" aria-modal="true" aria-label="P2P va kripto" aria-hidden="true">
   <div class="bs-topbar">
-    <button class="bs-back-btn" onclick="closeCryptoPanel()">
+    <button class="bs-back-btn" onclick="closeCryptoPanel()" aria-label="Orqaga">
       <svg width="22" height="22" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2.2" stroke-linecap="round" stroke-linejoin="round"><line x1="19" y1="12" x2="5" y2="12"/><polyline points="12 19 5 12 12 5"/></svg>
     </button>
     <div class="bs-topbar-info">
@@ -1179,7 +1224,7 @@
           </div>
           <div class="flex-row-6">
             <div class="clive" id="p2pLive" style="display:none"><span class="dot"></span>LIVE</div>
-            <button onclick="loadP2P(true)" style="background:none;border:none;color:var(--text3);cursor:pointer;font-size:14px;padding:2px 4px" title="Yangilash">↻</button>
+            <button onclick="loadP2P(true)" style="background:none;border:none;color:var(--text3);cursor:pointer;font-size:14px;padding:2px 4px" title="Yangilash" aria-label="Yangilash">↻</button>
           </div>
         </div>
         <div id="p2pBody">
@@ -1192,7 +1237,7 @@
       <!-- Kripto narxlar -->
       <div class="card" style="padding-bottom:4px">
         <div class="ch">
-          <div class="ct">Top 50 Kripto</div>
+          <div class="ct" id="cryptoTopLbl">Top kriptovalyutalar</div>
           <div class="clive"><span class="dot"></span>LIVE</div>
         </div>
         <div class="csearch-wrap">
@@ -1208,16 +1253,15 @@
 </div>
 
 <!-- ── BANK LIST FULL-SCREEN PANEL ── -->
-<div class="fullpanel" id="bankListPanel">
+<div class="fullpanel" id="bankListPanel" role="dialog" aria-modal="true" aria-label="Tijorat banklari" aria-hidden="true">
   <div class="bs-topbar">
-    <button class="bs-back-btn" onclick="closeBankListPanel()">
+    <button class="bs-back-btn" onclick="closeBankListPanel()" aria-label="Orqaga">
       <svg width="22" height="22" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2.2" stroke-linecap="round" stroke-linejoin="round"><line x1="19" y1="12" x2="5" y2="12"/><polyline points="12 19 5 12 12 5"/></svg>
     </button>
     <div class="bs-topbar-info">
       <div class="bsheet-title">Tijorat Banklari</div>
       <div class="text-dim" id="bankListUpdated"></div>
     </div>
-    <div class="clive" style="flex-shrink:0"><span class="dot"></span>LIVE</div>
   </div>
   <div class="fullpanel-body">
     <!-- Eng yaxshi kurslar hero card -->
@@ -1227,40 +1271,40 @@
           <div class="hero-label">USD · Tijorat banklari bozori</div>
           <div class="hero-title">Eng Qulay Bozor Kurslari</div>
         </div>
-        <div class="hero-badge"><div class="hero-badge-dot"></div>LIVE</div>
+        <div class="hero-badge" id="heroBankCount"></div>
       </div>
       <div class="hero-grid">
         <div class="hero-col">
           <div class="hero-col-lbl">Eng yuqori sotib olish</div>
-          <div class="hero-col-val g" id="heroBuyVal">—</div>
+          <div class="hero-col-val g" id="heroBuyVal"><span class="sk" style="display:inline-block;width:96px;height:22px"></span></div>
           <div class="hero-col-bank" id="heroBuyBank">—</div>
         </div>
         <div class="hero-divider"></div>
         <div class="hero-col">
           <div class="hero-col-lbl">Eng qulay sotish</div>
-          <div class="hero-col-val r" id="heroSellVal">—</div>
+          <div class="hero-col-val r" id="heroSellVal"><span class="sk" style="display:inline-block;width:96px;height:22px"></span></div>
           <div class="hero-col-bank" id="heroSellBank">—</div>
         </div>
       </div>
       <div class="hero-footer">
         <div class="hero-diff" id="heroDiff"></div>
-        <div class="hero-cta" onclick="setBankCur('USD',document.querySelector('#bankCurTabs .stab'))">
+        <button type="button" class="hero-cta" onclick="setBankCur('USD',document.querySelector('#bankCurTabs .stab'))">
           <svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round"><path d="M5 12h14M12 5l7 7-7 7"/></svg>
           Barchasi
-        </div>
+        </button>
       </div>
     </div>
 
     <!-- Valyuta tabs -->
     <div class="sub-tabs" id="bankCurTabs" style="margin-bottom:10px">
       <button class="stab on" onclick="setBankCur('USD',this)">
-        <img src="https://flagcdn.com/h28/us.png" width="18" height="12" style="border-radius:2px;object-fit:cover;vertical-align:middle"> USD
+        <img src="flags/us.svg" width="18" height="12" alt="" style="border-radius:2px;object-fit:cover;vertical-align:middle"> USD
       </button>
       <button class="stab" onclick="setBankCur('EUR',this)">
-        <img src="https://flagcdn.com/h28/eu.png" width="18" height="12" style="border-radius:2px;object-fit:cover;vertical-align:middle"> EUR
+        <img src="flags/eu.svg" width="18" height="12" alt="" style="border-radius:2px;object-fit:cover;vertical-align:middle"> EUR
       </button>
       <button class="stab" onclick="setBankCur('RUB',this)">
-        <img src="https://flagcdn.com/h28/ru.png" width="18" height="12" style="border-radius:2px;object-fit:cover;vertical-align:middle"> RUB
+        <img src="flags/ru.svg" width="18" height="12" alt="" style="border-radius:2px;object-fit:cover;vertical-align:middle"> RUB
       </button>
     </div>
     <!-- Saralash -->
@@ -1284,15 +1328,16 @@
         <svg width="13" height="13" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2.5" stroke-linecap="round" stroke-linejoin="round"><path d="M12 2C8.13 2 5 5.13 5 9c0 5.25 7 13 7 13s7-7.75 7-13c0-3.87-3.13-7-7-7z"/><circle cx="12" cy="9" r="2.5"/></svg> Yaqin
       </button>
     </div>
-    <div id="bankTable"></div>
+    <!-- Skeleton: renderBankTable ma'lumot kelganda almashtiradi -->
+    <div id="bankTable"><div class="brc-list" aria-hidden="true"><div class="sk brc-sk"></div><div class="sk brc-sk"></div><div class="sk brc-sk"></div><div class="sk brc-sk"></div><div class="sk brc-sk"></div></div></div>
   </div>
 </div>
 
 <!-- ── BANK CALCULATOR BOTTOM SHEET ── -->
 <div class="bsheet-overlay" id="bsOverlay" onclick="closeBankCalc()"></div>
-<div class="bsheet" id="bsPanel">
+<div class="bsheet" id="bsPanel" role="dialog" aria-modal="true" aria-labelledby="bsName" aria-hidden="true">
   <div class="bs-topbar">
-    <button class="bs-back-btn" onclick="closeBankCalc()">
+    <button class="bs-back-btn" onclick="closeBankCalc()" aria-label="Orqaga">
       <svg width="22" height="22" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2.2" stroke-linecap="round" stroke-linejoin="round"><line x1="19" y1="12" x2="5" y2="12"/><polyline points="12 19 5 12 12 5"/></svg>
     </button>
     <div class="bs-topbar-info">
@@ -1329,7 +1374,7 @@
   <div class="bc-rate-badge">
     <div>
       <div class="bc-rate-lbl" id="bsRateLbl">Sotib olish kursi</div>
-      <div class="bc-rate-val" id="bsRateVal" class="text-green">12,115</div>
+      <div class="bc-rate-val text-green" id="bsRateVal">12,115</div>
     </div>
     <div style="font-size:10px;color:var(--text3);text-align:right">
       <div id="bsSpreadLbl" style="margin-bottom:2px">Spread</div>
@@ -1352,7 +1397,7 @@
   <!-- Natija -->
   <div class="bc-result-box">
     <div class="bc-result-lbl" id="bsResLbl">Siz olasiz</div>
-    <div class="bc-result-val" id="bsResVal" class="text-green">1,211,500</div>
+    <div class="bc-result-val text-green" id="bsResVal">1,211,500</div>
     <div class="bc-result-cur" id="bsResCur">so'm</div>
   </div>
 
@@ -1364,12 +1409,12 @@
 </div>
 
 <!-- ── SHARE CARD MODAL ── -->
-<div class="share-overlay" id="shareOverlay" onclick="closeShareModal(event)">
-  <div class="share-modal" id="shareModal">
+<div class="share-overlay" id="shareOverlay" onclick="closeShareModal(event)" aria-hidden="true">
+  <div class="share-modal" id="shareModal" role="dialog" aria-modal="true" aria-label="Kurslarni ulashish">
     <div class="bsheet-handle"></div>
     <div class="bsheet-head">
       <div class="bsheet-title" style="display:flex;align-items:center;gap:7px"><svg width="15" height="15" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round"><path d="M4 12v8a2 2 0 0 0 2 2h12a2 2 0 0 0 2-2v-8"/><polyline points="16 6 12 2 8 6"/><line x1="12" y1="2" x2="12" y2="15"/></svg>Kurslarni ulashish</div>
-      <button class="bsheet-close" onclick="closeShareModal()">✕</button>
+      <button class="bsheet-close" onclick="closeShareModal()" aria-label="Yopish"><span aria-hidden="true">✕</span></button>
     </div>
     <!-- Visual card preview -->
     <div class="share-card" id="shareCard">
@@ -1410,21 +1455,21 @@
 
 <!-- ── GEOLOCATION SHEET ── -->
 <div class="bsheet-overlay" id="geoOverlay" onclick="closeGeoSheet()"></div>
-<div class="geo-sheet" id="geoSheet">
+<div class="geo-sheet" id="geoSheet" role="dialog" aria-modal="true" aria-label="Eng yaqin banklar" aria-hidden="true">
   <div class="bsheet-handle"></div>
   <div class="bsheet-head">
     <div>
       <div class="bsheet-title">📍 Eng yaqin banklar</div>
       <div class="text-dim" id="geoStatus">Joylashuv aniqlanmoqda...</div>
     </div>
-    <button class="bsheet-close" onclick="closeGeoSheet()">✕</button>
+    <button class="bsheet-close" onclick="closeGeoSheet()" aria-label="Yopish"><span aria-hidden="true">✕</span></button>
   </div>
   <div id="geoList" style="padding-bottom:12px"></div>
 </div>
 
 <!-- ── CRYPTO DETAIL SHEET ── -->
 <div class="bsheet-overlay" id="cdOverlay" onclick="closeCryptoDetail()"></div>
-<div class="cd-sheet" id="cdPanel">
+<div class="cd-sheet" id="cdPanel" role="dialog" aria-modal="true" aria-labelledby="cdName" aria-hidden="true">
   <div class="bsheet-handle"></div>
   <div class="bsheet-head">
     <div style="display:flex;align-items:center;gap:10px">
@@ -1434,7 +1479,7 @@
         <div class="text-dim" id="cdSym">—</div>
       </div>
     </div>
-    <button class="bsheet-close" onclick="closeCryptoDetail()">✕</button>
+    <button class="bsheet-close" onclick="closeCryptoDetail()" aria-label="Yopish"><span aria-hidden="true">✕</span></button>
   </div>
   <div style="padding:0 16px 100px">
     <!-- Narx -->
@@ -1447,13 +1492,14 @@
       <div style="display:flex;justify-content:space-between;align-items:center;margin-bottom:14px">
         <div style="font-size:12px;font-weight:700;color:var(--text)">Narx grafigi</div>
         <div style="display:flex;gap:5px">
-          <button class="cd-rbtn on" onclick="loadCryptoChart(7,this)">7K</button>
-          <button class="cd-rbtn" onclick="loadCryptoChart(30,this)">1O</button>
-          <button class="cd-rbtn" onclick="loadCryptoChart(90,this)">3O</button>
+          <button class="cd-rbtn on" onclick="loadCryptoChart(7,this)">7 kun</button>
+          <button class="cd-rbtn" onclick="loadCryptoChart(30,this)">1 oy</button>
+          <button class="cd-rbtn" onclick="loadCryptoChart(90,this)">3 oy</button>
         </div>
       </div>
-      <div id="cdChart" style="min-height:90px;display:flex;align-items:center;justify-content:center;color:var(--text3);font-size:12px">
-        <div class="spinner" style="width:22px;height:22px;border-width:2px"></div>
+      <!-- Kripto grafigi: id valyuta detalidagi #cdChart canvas bilan to'qnashmasligi uchun boshqa (F2) -->
+      <div id="cdCoinChart" style="min-height:90px;display:flex;flex-direction:column;align-items:stretch;justify-content:center;color:var(--text3);font-size:12px">
+        <div class="spinner" style="width:22px;height:22px;border-width:2px;align-self:center"></div>
       </div>
     </div>
     <!-- Bozor ma'lumotlari -->
@@ -1465,19 +1511,23 @@
     <div style="background:var(--surface);border:1px solid var(--glass-border);border-radius:16px;padding:14px">
       <div class="row-between">
         <div style="font-size:12px;font-weight:700;color:var(--text)">AI Tahlil</div>
-        <div style="font-size:9px;font-weight:700;background:rgba(255,179,0,.12);border:1px solid rgba(255,179,0,.25);color:#ffb300;border-radius:4px;padding:2px 7px;letter-spacing:.5px">● Gemini AI</div>
+        <div style="font-size:9px;font-weight:700;background:rgba(255,179,0,.12);border:1px solid rgba(255,179,0,.25);color:#ffb300;border-radius:4px;padding:2px 7px;letter-spacing:.5px">● AI</div>
       </div>
       <div id="cdAI">
-        <button onclick="loadCryptoAI()" style="width:100%;padding:13px;background:var(--gold);border:none;border-radius:6px;color:var(--on-gold);font-weight:800;font-size:13px;cursor:pointer">
-          🤖 AI Tahlil qilish
-        </button>
+        <button class="bn-btn" data-ai-run="crypto" style="width:100%">🤖 AI tahlil qilish</button>
       </div>
     </div>
   </div>
 </div>
 
 <script src="https://telegram.org/js/telegram-web-app.js"></script>
-<script src="app.js?v=6"></script>
+<!-- defer: hujjat to'liq o'qilgandan keyin bajariladi; Chart.js grafik kerak bo'lganda ulanadi. -->
+<script defer src="calc-core.js?v=9"></script>
+<script defer src="modules/api-client.js?v=1"></script>
+<script defer src="modules/market-data.js?v=1"></script>
+<script defer src="modules/auth-client.js?v=1"></script>
+<script defer src="app.js?v=9"></script>
+<script type="module" src="modules/ui-shell.js?v=1"></script>
 
 <!-- CURRENCY PICKER SHEET -->
 <div class="cpick-overlay" id="cpickOverlay" onclick="closeCpick()"></div>
@@ -1489,20 +1539,20 @@
 
 <!-- AUTH MODAL -->
 <div class="auth-overlay" id="authOverlay" onclick="closeAuthModal()"></div>
-<div class="auth-modal" id="authModal">
+<div class="auth-modal" id="authModal" role="dialog" aria-modal="true" aria-label="Kirish" aria-hidden="true">
   <div class="auth-handle"></div>
   <div id="authContent"></div>
 </div>
 
 <!-- ── LANG PICKER SHEET ── -->
 <div class="bsheet-overlay" id="langSheetOverlay" onclick="closeLangSheet()"></div>
-<div class="theme-sheet" id="langSheet">
+<div class="theme-sheet" id="langSheet" role="dialog" aria-modal="true" aria-label="Ilova tili" aria-hidden="true">
   <div class="bsheet-handle"></div>
   <div class="bsheet-head">
     <div class="bsheet-title">Ilova tili</div>
-    <button class="bsheet-close" onclick="closeLangSheet()">✕</button>
+    <button class="bsheet-close" onclick="closeLangSheet()" aria-label="Yopish"><span aria-hidden="true">✕</span></button>
   </div>
-  <div class="theme-options">
+  <div class="theme-options" role="radiogroup" aria-label="Mavzu">
     <div class="theme-opt" onclick="setLangOption('uz')">
       <div class="theme-opt-l">
         <div class="theme-opt-ico" style="font-size:22px">🇺🇿</div>
@@ -1543,14 +1593,14 @@
 
 <!-- ── THEME PICKER SHEET ── -->
 <div class="bsheet-overlay" id="themeSheetOverlay" onclick="closeThemeSheet()"></div>
-<div class="theme-sheet" id="themeSheet">
+<div class="theme-sheet" id="themeSheet" role="dialog" aria-modal="true" aria-label="Mavzuni tanlash">
   <div class="bsheet-handle"></div>
   <div class="bsheet-head">
     <div class="bsheet-title">Mavzuni tanlash</div>
-    <button class="bsheet-close" onclick="closeThemeSheet()">✕</button>
+    <button class="bsheet-close" onclick="closeThemeSheet()" aria-label="Yopish"><span aria-hidden="true">✕</span></button>
   </div>
   <div class="theme-options">
-    <div class="theme-opt" id="topt-system" onclick="setThemeOption('system')">
+    <div class="theme-opt" id="topt-system" role="radio" tabindex="0" aria-checked="false" onclick="setThemeOption('system')">
       <div class="theme-opt-l">
         <div class="theme-opt-ico">
           <svg width="22" height="22" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round">
@@ -1563,7 +1613,7 @@
       </div>
       <div class="theme-radio" id="trad-system"></div>
     </div>
-    <div class="theme-opt" id="topt-light" onclick="setThemeOption('light')">
+    <div class="theme-opt" id="topt-light" role="radio" tabindex="0" aria-checked="false" onclick="setThemeOption('light')">
       <div class="theme-opt-l">
         <div class="theme-opt-ico">
           <svg width="22" height="22" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round">
@@ -1575,7 +1625,7 @@
       </div>
       <div class="theme-radio" id="trad-light"></div>
     </div>
-    <div class="theme-opt" id="topt-dark" onclick="setThemeOption('dark')">
+    <div class="theme-opt" id="topt-dark" role="radio" tabindex="0" aria-checked="false" onclick="setThemeOption('dark')">
       <div class="theme-opt-l">
         <div class="theme-opt-ico">
           <svg width="22" height="22" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round">

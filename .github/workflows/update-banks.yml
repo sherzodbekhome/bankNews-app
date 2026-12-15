@@ -2,13 +2,19 @@ name: Update Bank Rates
 
 on:
   schedule:
-    # Har kuni soat 04:00, 10:00, 16:00 UTC da ishga tushadi
+    # Har kuni 04:00, 10:00, 16:00 UTC (09:00, 15:00, 21:00 Toshkent)
     - cron: '0 4,10,16 * * *'
   workflow_dispatch:  # Qo'lda ishga tushirish uchun
+
+# Ikki ishga tushish bir vaqtda banks_data.json ni yozmasin
+concurrency:
+  group: update-banks
+  cancel-in-progress: false
 
 jobs:
   update:
     runs-on: ubuntu-latest
+    timeout-minutes: 10
     permissions:
       contents: write
 
@@ -21,24 +27,57 @@ jobs:
       - name: Set up Python
         uses: actions/setup-python@v5
         with:
-          python-version: '3.11'
+          python-version-file: backend/.python-version
 
       - name: Install dependencies
+        # Faqat skriptga kerakli paketlar — versiyalar backend/requirements.txt dagi bilan bir xil
         run: |
-          pip install aiohttp beautifulsoup4 lxml
+          pip install $(grep -E '^(aiohttp|beautifulsoup4|lxml)==' backend/requirements.txt)
 
       - name: Run fetch script
+        # Tekshiruvdan o'tmasa skript exit 1 qaytaradi va eski fayl o'zgarmaydi
         working-directory: backend
         run: python scripts/fetch_banks.py
 
-      - name: Commit and push if changed
+      - name: Decide whether to commit
+        id: decide
+        # "updated" har safar o'zgaradi — faqat haqiqiy ma'lumot o'zgarganda yoki
+        # fayl 24 soatdan eski bo'lsa commit qilamiz (aks holda tarix data-commitlar bilan to'lib ketadi)
+        run: |
+          git show HEAD:backend/banks_data.json > /tmp/old_banks.json 2>/dev/null || echo '{}' > /tmp/old_banks.json
+          python - <<'PY' >> "$GITHUB_OUTPUT"
+          import json
+          from datetime import datetime, timezone
+
+          IGNORED = {"updated", "metals_updated"}
+          old = json.load(open("/tmp/old_banks.json", encoding="utf-8"))
+          new = json.load(open("backend/banks_data.json", encoding="utf-8"))
+          changed = {k: v for k, v in old.items() if k not in IGNORED} != \
+                    {k: v for k, v in new.items() if k not in IGNORED}
+          try:
+              old_ts = datetime.strptime(old.get("updated", ""), "%Y-%m-%dT%H:%M:%SZ").replace(tzinfo=timezone.utc)
+              stale = (datetime.now(timezone.utc) - old_ts).total_seconds() > 24 * 3600
+          except ValueError:
+              stale = True
+          print(f"commit={'true' if changed or stale else 'false'}")
+          print(f"reason={'changed' if changed else ('stale' if stale else 'same')}")
+          PY
+
+      - name: Commit and push
+        if: steps.decide.outputs.commit == 'true'
         run: |
           git config user.name "github-actions[bot]"
           git config user.email "github-actions[bot]@users.noreply.github.com"
           git add backend/banks_data.json
           if git diff --staged --quiet; then
-            echo "O'zgarish yo'q, commit shart emas"
-          else
-            git commit -m "chore: update bank rates [$(date -u '+%Y-%m-%d %H:%M UTC')]"
-            git push
+            echo "O'zgarish yo'q"
+            exit 0
           fi
+          # [skip render] — Render bu commit uchun qayta deploy qilmaydi (faqat ma'lumot)
+          git commit -m "chore: update bank rates [$(date -u '+%Y-%m-%d %H:%M UTC')] [skip render]"
+          git pull --rebase origin "${GITHUB_REF_NAME}"
+          git push origin "HEAD:${GITHUB_REF_NAME}"
+
+      - name: Skip commit
+        if: steps.decide.outputs.commit != 'true'
+        run: echo "Faqat vaqt belgisi o'zgardi (${{ steps.decide.outputs.reason }}) — commit qilinmadi"

@@ -1,0 +1,52 @@
+name: Cron Tick
+
+# Render free tier 15 daqiqa so'rovsiz qolsa uxlaydi. Bu workflow har ~10 daqiqada
+# POST /api/cron/tick chaqiradi: kurs ogohlantirishlari va kechikkan kanal postlari yuboriladi,
+# server esa uyg'oq qoladi (oyiga ~744 soat — bepul 750 soatning deyarli hammasi).
+on:
+  schedule:
+    - cron: '*/10 * * * *'
+  workflow_dispatch:
+
+concurrency:
+  group: cron-tick
+  cancel-in-progress: true
+
+jobs:
+  tick:
+    runs-on: ubuntu-latest
+    timeout-minutes: 5
+    permissions: {}
+    steps:
+      - name: Call /api/cron/tick
+        env:
+          CRON_SECRET: ${{ secrets.CRON_SECRET }}
+          BACKEND_URL: ${{ secrets.BACKEND_URL }}
+        run: |
+          if [ -z "$CRON_SECRET" ]; then
+            echo "::notice::CRON_SECRET repository secret o'rnatilmagan — tick o'tkazib yuborildi"
+            exit 0
+          fi
+          BASE="${BACKEND_URL:-https://banknews-bot.onrender.com}"
+          BASE="${BASE%/}"
+          # Render uyg'onishi ~50 s olishi mumkin — shuning uchun uzun timeout va bitta qayta urinish
+          for attempt in 1 2; do
+            status=$(curl -sS -o /tmp/tick.json -w '%{http_code}' --max-time 120 \
+              -X POST -H "X-Cron-Secret: ${CRON_SECRET}" "${BASE}/api/cron/tick" || echo "000")
+            echo "Urinish ${attempt}: HTTP ${status}"
+            if [ "$status" = "200" ]; then
+              cat /tmp/tick.json; echo
+              exit 0
+            fi
+            case "$status" in
+              401|403)
+                echo "::error::CRON_SECRET server (Render) dagi qiymatga mos emas"
+                exit 1 ;;
+              404)
+                echo "::notice::Serverda CRON_SECRET o'rnatilmagan yoki eski versiya ishlayapti (404)"
+                exit 0 ;;
+            esac
+            sleep 20
+          done
+          # Vaqtinchalik xato (uyg'onish, tarmoq) — har 10 daqiqada xato xati kelmasligi uchun faqat ogohlantirish
+          echo "::warning::Backend javob bermadi (HTTP ${status})"

@@ -1,0 +1,148 @@
+"""
+HTTP yordamchilari: JSON javoblar, xatolar formati va CORS middleware.
+
+Kelishuv (CONTRACT §2): xato javobi har doim {"ok": false, "error": "<qisqa o'zbekcha>"},
+mijozga hech qachon str(exception) yoki stack trace ko'rsatilmaydi.
+"""
+import json
+import logging
+import re
+from datetime import date, datetime
+from decimal import Decimal
+from typing import Any, Iterable, Optional
+
+from aiohttp import web
+
+logger = logging.getLogger(__name__)
+
+# GitHub Pages — asosiy frontend; localhost/127.0.0.1 — lokal ishlab chiqish
+DEFAULT_ORIGINS = ("https://sherzodbekhome.github.io",)
+_LOCAL_ORIGIN = re.compile(r"^http://(localhost|127\.0\.0\.1)(:\d{1,5})?$")
+
+CORS_METHODS = "GET, POST, DELETE, OPTIONS"
+CORS_HEADERS = "Authorization, Content-Type"
+
+# JSON body uchun chegara (media yuklash bundan mustasno — u multipart)
+MAX_JSON_BYTES = 256 * 1024
+
+
+# ── JSON ──────────────────────────────────────────────────────────────────────
+
+def json_default(value: Any) -> Any:
+    """DB dan keladigan datetime/Decimal kabi turlarni JSON ga aylantiradi."""
+    if isinstance(value, (datetime, date)):
+        return value.isoformat()
+    if isinstance(value, Decimal):
+        # Decimal raqam bo'lib qolsin — frontend uni son sifatida ishlatadi
+        return float(value)
+    return str(value)
+
+
+def dumps(data: Any) -> str:
+    return json.dumps(data, ensure_ascii=False, default=json_default)
+
+
+def json_response(data: Any, status: int = 200) -> web.Response:
+    return web.Response(text=dumps(data), status=status, content_type="application/json")
+
+
+def ok(status: int = 200, **payload) -> web.Response:
+    return json_response({"ok": True, **payload}, status)
+
+
+def error(message: str, status: int = 400, **extra) -> web.Response:
+    return json_response({"ok": False, "error": message, **extra}, status)
+
+
+async def read_json(request: web.Request, max_bytes: int = MAX_JSON_BYTES) -> Optional[dict]:
+    """JSON obyektni o'qiydi. Noto'g'ri yoki juda katta bo'lsa None qaytaradi."""
+    if request.content_length is not None and request.content_length > max_bytes:
+        return None
+    try:
+        raw = await request.read()
+        if len(raw) > max_bytes:
+            return None
+        body = json.loads(raw.decode("utf-8") or "{}")
+    except (ValueError, UnicodeDecodeError):
+        return None
+    return body if isinstance(body, dict) else None
+
+
+# ── CORS ──────────────────────────────────────────────────────────────────────
+
+def is_allowed_origin(origin: str, extra: Iterable[str] = ()) -> bool:
+    if not origin:
+        return False
+    if origin in DEFAULT_ORIGINS or origin in set(extra):
+        return True
+    return bool(_LOCAL_ORIGIN.match(origin))
+
+
+def _cors_headers(origin: str) -> dict:
+    return {
+        "Access-Control-Allow-Origin": origin,
+        "Access-Control-Allow-Methods": CORS_METHODS,
+        "Access-Control-Allow-Headers": CORS_HEADERS,
+        "Access-Control-Max-Age": "600",
+    }
+
+
+def _needs_cors(path: str) -> bool:
+    return path.startswith("/api/") or path == "/health"
+
+
+_STATUS_MESSAGES = {
+    400: "Noto'g'ri so'rov",
+    401: "Avtorizatsiya talab etiladi",
+    403: "Ruxsat yo'q",
+    404: "Topilmadi",
+    405: "Bu metod qo'llab-quvvatlanmaydi",
+    413: "So'rov hajmi juda katta",
+    429: "Juda ko'p so'rov, birozdan keyin urinib ko'ring",
+}
+
+
+def _http_error_to_json(exc: web.HTTPException) -> web.Response:
+    status = exc.status
+    message = _STATUS_MESSAGES.get(status, "Server xatosi" if status >= 500 else "Xato so'rov")
+    return error(message, status)
+
+
+def make_cors_middleware(extra_origins: Iterable[str] = ()):
+    """
+    Bitta middleware: OPTIONS preflight'ga auth'dan OLDIN javob beradi va
+    har bir /api javobiga (xatolar ham) CORS sarlavhalarini qo'shadi.
+    """
+    extra = tuple(extra_origins)
+
+    @web.middleware
+    async def cors_middleware(request: web.Request, handler):
+        if not _needs_cors(request.path):
+            return await handler(request)
+
+        if request.method == "OPTIONS":
+            response = web.Response(status=204)
+        else:
+            response = await _safe_call(handler, request)
+
+        origin = request.headers.get("Origin", "")
+        if is_allowed_origin(origin, extra):
+            response.headers.update(_cors_headers(origin))
+        # Kesh (CDN/brauzer) turli originlar uchun javoblarni aralashtirmasin
+        response.headers["Vary"] = "Origin"
+        return response
+
+    return cors_middleware
+
+
+async def _safe_call(handler, request: web.Request) -> web.StreamResponse:
+    # Har qanday xato JSON ko'rinishida qaytadi — CORS sarlavhasi ham qo'shiladi
+    try:
+        return await handler(request)
+    except web.HTTPException as exc:
+        if exc.status < 400:
+            raise
+        return _http_error_to_json(exc)
+    except Exception:
+        logger.exception("Kutilmagan xato: %s %s", request.method, request.path)
+        return error("Server xatosi", 500)

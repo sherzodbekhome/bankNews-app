@@ -11,6 +11,8 @@ import logging
 from datetime import datetime
 from typing import Any
 
+from telegram_bot.html_text import escape
+
 logger = logging.getLogger(__name__)
 
 
@@ -59,7 +61,7 @@ class BankComparisonFormatter:
 
         lines: list[str] = [
             f"{flag} <b>Bank kurslari — {currency}/UZS</b>",
-            f"<i>Saralash: {SORT_DESCRIPTIONS[sort_by]}</i>",
+            f"<i>Saralash: {SORT_DESCRIPTIONS.get(sort_by, SORT_DESCRIPTIONS["buy"])}</i>",
             f"<i>🕐 {now} da yangilangan</i>",
             "━━━━━━━━━━━━━━━━━━━━━━━━━━━",
         ]
@@ -85,7 +87,7 @@ class BankComparisonFormatter:
           🥇 Universal Bank
              📗 12 150 | 📕 12 250 | Spread: 100
         """
-        name   = bank.get("name", "Noma'lum")[:24]
+        name   = escape(bank.get("name", "Noma'lum")[:24])
         buy    = bank.get("buy", 0)
         sell   = bank.get("sell", 0)
         spread = sell - buy if (buy and sell) else 0
@@ -115,9 +117,9 @@ class BankComparisonFormatter:
             return ""
 
         return (
-            f"✅ Eng yuqori sotib olish: <b>{best_buy['name']}</b> — "
+            f"✅ Eng yuqori sotib olish: <b>{escape(best_buy['name'])}</b> — "
             f"<code>{best_buy['buy']:,.0f}</code>\n"
-            f"✅ Eng past sotish: <b>{best_sell['name']}</b> — "
+            f"✅ Eng past sotish: <b>{escape(best_sell['name'])}</b> — "
             f"<code>{best_sell['sell']:,.0f}</code>"
         )
 

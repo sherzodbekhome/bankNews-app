@@ -1,13 +1,11 @@
 """
-Redis Manager — distributed rate limiting + broadcast queue.
-Redis yo'q bo'lsa in-memory fallback ishlatadi (bitta process uchun).
+Redis Manager — distributed rate limiting va bir martalik qulflar (lock).
+REDIS_URL bo'sh bo'lsa o'chiq: in-memory fallback ishlatiladi (bitta process uchun yetarli).
 """
-import asyncio
-import json
 import logging
 import time
 from collections import defaultdict
-from typing import Any, Dict, List
+from typing import Dict, List
 
 logger = logging.getLogger(__name__)
 
@@ -17,20 +15,21 @@ try:
 except ImportError:
     aioredis = None
     _REDIS_LIB = False
-    logger.warning("redis moduli o'rnatilmagan — in-memory fallback ishlatiladi")
-
-QUEUE_KEY = "broadcast_queue"
 
 
 class RedisManager:
     def __init__(self):
         self._redis = None
-        self._mem_rl: Dict[int, List[float]] = defaultdict(list)  # fallback
+        self._mem_rl: Dict[str, List[float]] = defaultdict(list)  # fallback
 
     # ── Ulanish ────────────────────────────────────────────────────────────────
 
     async def connect(self, url: str):
-        if not _REDIS_LIB or not url:
+        if not url:
+            logger.info("Redis o'chiq (REDIS_URL bo'sh) — in-memory rate limit")
+            return
+        if not _REDIS_LIB:
+            logger.warning("redis moduli o'rnatilmagan — in-memory fallback")
             return
         try:
             self._redis = aioredis.from_url(
@@ -45,7 +44,8 @@ class RedisManager:
             await self._redis.ping()
             logger.info("Redis ulanish muvaffaqiyatli")
         except Exception as e:
-            logger.warning(f"Redis ulanmadi — in-memory fallback: {e}")
+            # URL ichida parol bo'lishi mumkin — faqat xato turini yozamiz
+            logger.warning("Redis ulanmadi (%s) — in-memory fallback", type(e).__name__)
             self._redis = None
 
     async def close(self):
@@ -54,73 +54,59 @@ class RedisManager:
                 await self._redis.aclose()
             except Exception:
                 pass
+            self._redis = None
 
-    def _ok(self) -> bool:
+    @property
+    def available(self) -> bool:
         return self._redis is not None
 
     # ── Rate Limiting ──────────────────────────────────────────────────────────
 
-    async def check_rate_limit(self, user_id: int, limit: int = 20, window: int = 60) -> bool:
-        """True — ruxsat, False — limit oshdi"""
-        if self._ok():
-            return await self._redis_rate_limit(user_id, limit, window)
-        return self._mem_rate_limit(user_id, limit, window)
+    async def check_rate_limit(self, key, limit: int = 20, window: int = 60) -> bool:
+        """True — ruxsat, False — limit oshdi. key: user_id yoki "cb:<user_id>" kabi."""
+        if self._redis is not None:
+            return await self._redis_rate_limit(str(key), limit, window)
+        return self._mem_rate_limit(str(key), limit, window)
 
-    async def _redis_rate_limit(self, user_id: int, limit: int, window: int) -> bool:
-        key = f"rl:{user_id}"
+    async def _redis_rate_limit(self, key: str, limit: int, window: int) -> bool:
+        redis_key = f"rl:{key}"
         try:
             pipe = self._redis.pipeline()
             now = time.time()
-            pipe.zremrangebyscore(key, 0, now - window)
-            pipe.zadd(key, {str(now): now})
-            pipe.zcard(key)
-            pipe.expire(key, window + 1)
+            pipe.zremrangebyscore(redis_key, 0, now - window)
+            pipe.zadd(redis_key, {str(now): now})
+            pipe.zcard(redis_key)
+            pipe.expire(redis_key, window + 1)
             results = await pipe.execute()
-            count = results[2]
-            return count <= limit
+            return results[2] <= limit
         except Exception as e:
-            logger.debug(f"Redis rate limit xatosi: {e}")
-            return self._mem_rate_limit(user_id, limit, window)
+            logger.debug("Redis rate limit xatosi: %s", type(e).__name__)
+            return self._mem_rate_limit(key, limit, window)
 
-    def _mem_rate_limit(self, user_id: int, limit: int, window: int) -> bool:
+    def _mem_rate_limit(self, key: str, limit: int, window: int) -> bool:
         now = time.time()
-        history = self._mem_rl[user_id]
-        self._mem_rl[user_id] = [t for t in history if now - t < window]
-        self._mem_rl[user_id].append(now)
-        return len(self._mem_rl[user_id]) <= limit
+        history = [t for t in self._mem_rl[key] if now - t < window]
+        history.append(now)
+        self._mem_rl[key] = history
+        if len(self._mem_rl) > 50_000:
+            # Xotira cheksiz o'smasligi uchun eski kalitlarni tozalaymiz
+            self._mem_rl = defaultdict(list, {k: v for k, v in self._mem_rl.items() if v and now - v[-1] < window})
+        return len(history) <= limit
 
-    # ── Broadcast Queue ────────────────────────────────────────────────────────
+    # ── Bir martalik qulf ─────────────────────────────────────────────────────
 
-    async def enqueue_broadcast(self, user_ids: List[int], text: str, parse_mode: str = "HTML"):
-        """Broadcast worker uchun Redis navbatiga qo'shish"""
-        task = {"user_ids": user_ids, "text": text, "parse_mode": parse_mode}
-        if self._ok():
+    async def acquire_once(self, key: str, ttl: int) -> bool:
+        """SET NX: True — qulf olindi. Redis yo'q bo'lsa ValueError (chaqiruvchi boshqa usul tanlaydi)."""
+        if self._redis is None:
+            raise ValueError("redis o'chiq")
+        return bool(await self._redis.set(f"once:{key}", "1", nx=True, ex=ttl))
+
+    async def release(self, key: str):
+        if self._redis is not None:
             try:
-                await self._redis.lpush(QUEUE_KEY, json.dumps(task))
-                return
-            except Exception as e:
-                logger.error(f"enqueue_broadcast Redis xatosi: {e}")
-        # Redis yo'q — to'g'ridan-to'g'ri xabar yuborish bot.py da amalga oshiriladi
-        logger.warning("Redis yo'q — broadcast navbatga qo'shilmadi")
-
-    # ── Cache (ixtiyoriy) ──────────────────────────────────────────────────────
-
-    async def set_cache(self, key: str, value: Any, ttl: int = 300):
-        if not self._ok():
-            return
-        try:
-            await self._redis.setex(key, ttl, json.dumps(value, ensure_ascii=False))
-        except Exception:
-            pass
-
-    async def get_cache(self, key: str) -> Any:
-        if not self._ok():
-            return None
-        try:
-            raw = await self._redis.get(key)
-            return json.loads(raw) if raw else None
-        except Exception:
-            return None
+                await self._redis.delete(f"once:{key}")
+            except Exception:
+                pass
 
 
 redis_mgr = RedisManager()
