@@ -7,8 +7,10 @@ Ikki xil xatti-harakat:
   • Web API tomoni — DB bo'lmasa DBUnavailable ko'taradi, handler esa 503 qaytaradi
     (yolg'on "ok: true" emas).
 """
+import asyncio
 import json
 import logging
+from contextlib import asynccontextmanager
 from datetime import datetime, timedelta, timezone
 from typing import Dict, List, Optional
 
@@ -103,7 +105,110 @@ CREATE TABLE IF NOT EXISTS channel_posts (
     slot    TEXT PRIMARY KEY,
     sent_at TIMESTAMPTZ DEFAULT NOW()
 );
+
+-- Platformalar statistikasi (web / tg_miniapp / mobile / tg_bot). IP saqlanmaydi
+CREATE TABLE IF NOT EXISTS analytics_visitors (
+    visitor_id TEXT NOT NULL,
+    platform   TEXT NOT NULL,
+    user_uid   TEXT,
+    first_seen TIMESTAMPTZ NOT NULL DEFAULT NOW(),
+    last_seen  TIMESTAMPTZ NOT NULL DEFAULT NOW(),
+    last_path  TEXT,
+    lang       TEXT,
+    device     TEXT,
+    hits       BIGINT NOT NULL DEFAULT 0,
+    PRIMARY KEY (visitor_id, platform)
+);
+CREATE INDEX IF NOT EXISTS idx_analytics_visitors_seen ON analytics_visitors(last_seen);
+CREATE INDEX IF NOT EXISTS idx_analytics_visitors_uid  ON analytics_visitors(user_uid);
+
+-- Kunlik distinct visitor (Toshkent kuni) — bugun/hafta/oy va 30 kunlik grafik shundan
+CREATE TABLE IF NOT EXISTS analytics_daily (
+    day        DATE NOT NULL,
+    platform   TEXT NOT NULL,
+    visitor_id TEXT NOT NULL,
+    user_uid   TEXT,
+    hits       INT NOT NULL DEFAULT 0,
+    PRIMARY KEY (day, platform, visitor_id)
+);
+CREATE INDEX IF NOT EXISTS idx_analytics_daily_uid ON analytics_daily(user_uid);
+
+-- Admin paneldan o'zgartiriladigan sozlamalar; sirlar Fernet bilan shifrlangan holda
+CREATE TABLE IF NOT EXISTS app_settings (
+    key        TEXT PRIMARY KEY,
+    value      TEXT,
+    is_secret  BOOLEAN NOT NULL DEFAULT FALSE,
+    updated_by TEXT,
+    updated_at TIMESTAMPTZ DEFAULT NOW()
+);
+
+CREATE TABLE IF NOT EXISTS audit_log (
+    id         BIGSERIAL PRIMARY KEY,
+    actor_uid  TEXT,
+    actor_name TEXT,
+    action     TEXT NOT NULL,
+    target     TEXT,
+    details    JSONB,
+    created_at TIMESTAMPTZ DEFAULT NOW()
+);
+CREATE INDEX IF NOT EXISTS idx_audit_log_ts ON audit_log(created_at);
+
+CREATE TABLE IF NOT EXISTS bank_products (
+    id          BIGSERIAL PRIMARY KEY,
+    bank        TEXT NOT NULL,
+    kind        TEXT NOT NULL CHECK (kind IN ('deposit','credit')),
+    rate        NUMERIC NOT NULL,
+    min_amount  NUMERIC,
+    max_amount  NUMERIC,
+    term_months INT,
+    currency    TEXT DEFAULT 'UZS',
+    note        TEXT,
+    as_of       DATE,
+    active      BOOLEAN DEFAULT TRUE,
+    updated_by  TEXT,
+    updated_at  TIMESTAMPTZ DEFAULT NOW()
+);
+
+-- Broadcast tarixi: xotiradagi job server qayta ishga tushganda yo'qolmasin
+CREATE TABLE IF NOT EXISTS broadcasts (
+    id          TEXT PRIMARY KEY,
+    text        TEXT,
+    lang        TEXT,
+    has_media   BOOLEAN DEFAULT FALSE,
+    status      TEXT,
+    total       INT DEFAULT 0,
+    sent        INT DEFAULT 0,
+    failed      INT DEFAULT 0,
+    created_by  TEXT,
+    created_at  TIMESTAMPTZ DEFAULT NOW(),
+    finished_at TIMESTAMPTZ
+);
+CREATE INDEX IF NOT EXISTS idx_broadcasts_ts ON broadcasts(created_at);
+
+CREATE TABLE IF NOT EXISTS scheduled_posts (
+    id         BIGSERIAL PRIMARY KEY,
+    text       TEXT,
+    photo_url  TEXT,
+    send_at    TIMESTAMPTZ NOT NULL,
+    status     TEXT DEFAULT 'pending',
+    sent_at    TIMESTAMPTZ,
+    error      TEXT,
+    created_by TEXT,
+    created_at TIMESTAMPTZ DEFAULT NOW()
+);
+CREATE INDEX IF NOT EXISTS idx_scheduled_posts_due ON scheduled_posts(status, send_at);
+
+-- Bloklash: user API 403, bot javob bermaydi, broadcast o'tkazib yuboradi
+ALTER TABLE web_users ADD COLUMN IF NOT EXISTS blocked BOOLEAN DEFAULT FALSE;
+ALTER TABLE web_users ADD COLUMN IF NOT EXISTS blocked_reason TEXT;
+ALTER TABLE users ADD COLUMN IF NOT EXISTS blocked BOOLEAN DEFAULT FALSE;
+ALTER TABLE users ADD COLUMN IF NOT EXISTS blocked_reason TEXT;
 """
+
+# Haqiqiy DB/tarmoq xatolari — faqat shular DBUnavailable ga aylanadi (kod xatolari emas)
+_DB_ERRORS = (OSError, asyncio.TimeoutError) + (
+    (asyncpg.PostgresError, asyncpg.InterfaceError) if _ASYNCPG else ()
+)
 
 
 def _utcnow() -> datetime:
@@ -173,6 +278,38 @@ class Database:
             logger.error("DB so'rov xatosi (%s): %s", method, type(e).__name__)
             raise DBUnavailable(type(e).__name__) from e
 
+    # Yangi modullar (analytics, sozlamalar, admin) SQL ni o'zi yozadi — shu ochiq yordamchilar
+    # orqali, shunda database.py har bir jadval uchun metod bilan shishib ketmaydi
+    async def fetch(self, query: str, *args) -> list:
+        return await self._web("fetch", query, *args)
+
+    async def fetchrow(self, query: str, *args):
+        return await self._web("fetchrow", query, *args)
+
+    async def fetchval(self, query: str, *args):
+        return await self._web("fetchval", query, *args)
+
+    async def execute(self, query: str, *args) -> str:
+        return await self._web("execute", query, *args)
+
+    @asynccontextmanager
+    async def transaction(self):
+        """Bir nechta yozuv hammasi yoki hech biri saqlanishi kerak bo'lganda (sozlamalar, bloklash)."""
+        if self._pool is None:
+            raise DBUnavailable("DB ulanmagan")
+        try:
+            conn = await self._pool.acquire()
+        except _DB_ERRORS as e:
+            raise DBUnavailable(type(e).__name__) from e
+        try:
+            async with conn.transaction():
+                yield conn
+        except _DB_ERRORS as e:
+            logger.error("DB tranzaksiya xatosi: %s", type(e).__name__)
+            raise DBUnavailable(type(e).__name__) from e
+        finally:
+            await self._pool.release(conn)
+
     # ── Bot foydalanuvchilari ──────────────────────────────────────────────────
 
     async def add_or_update_user(
@@ -201,18 +338,29 @@ class Database:
         except Exception as e:
             logger.error("add_or_update_user: %s", type(e).__name__)
 
-    async def get_broadcast_user_ids(self, lang: str = "all", days: int = 90) -> List[int]:
-        """Son `days` kun aktiv user_id lar; til filtri SQL ichida (har user uchun alohida so'rovsiz)."""
-        since = _utcnow() - timedelta(days=days)
+    @staticmethod
+    def _broadcast_where(lang: str, days: int):
+        """Broadcast auditoriyasi: son `days` kun aktiv va bloklanmagan (bot yoki sayt hisobida)."""
+        sql = (
+            "FROM users u WHERE u.last_active > $1 AND NOT COALESCE(u.blocked, FALSE) "
+            "AND NOT EXISTS (SELECT 1 FROM web_users w WHERE w.blocked "
+            "AND (w.telegram_id = u.user_id OR w.uid = 'tg:' || u.user_id::text))"
+        )
+        args = [_utcnow() - timedelta(days=days)]
         if lang and lang != "all":
-            rows = await self._web(
-                "fetch",
-                "SELECT user_id FROM users WHERE last_active > $1 AND COALESCE(language_code,'uz') = $2",
-                since, lang,
-            )
-        else:
-            rows = await self._web("fetch", "SELECT user_id FROM users WHERE last_active > $1", since)
+            sql += " AND COALESCE(u.language_code,'uz') = $2"
+            args.append(lang)
+        return sql, args
+
+    async def get_broadcast_user_ids(self, lang: str = "all", days: int = 90) -> List[int]:
+        """Til filtri SQL ichida (har user uchun alohida so'rovsiz)."""
+        where, args = self._broadcast_where(lang, days)
+        rows = await self._web("fetch", f"SELECT u.user_id {where}", *args)
         return [r["user_id"] for r in rows]
+
+    async def count_broadcast_users(self, lang: str = "all", days: int = 90) -> int:
+        where, args = self._broadcast_where(lang, days)
+        return await self._web("fetchval", f"SELECT COUNT(*) {where}", *args) or 0
 
     async def get_active_users_count(self, hours: int = 24) -> int:
         since = _utcnow() - timedelta(hours=hours)
@@ -260,6 +408,11 @@ class Database:
             logger.info("Eski ma'lumotlar tozalandi (%s kundan eski)", days)
         except Exception as e:
             logger.error("cleanup_old_data: %s", type(e).__name__)
+
+    async def cleanup_analytics(self, keep_days: int = 400) -> None:
+        """analytics_daily cheksiz o'smasin (CONTRACT §2: 400 kundan eskisi o'chiriladi)."""
+        cutoff = (_utcnow() - timedelta(days=keep_days)).date()
+        await self._web("execute", "DELETE FROM analytics_daily WHERE day < $1", cutoff)
 
     # ── Bank kurslari (admin qo'lda kiritadi: bot /admin va POST /api/admin/rate) ──
 

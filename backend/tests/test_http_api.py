@@ -222,3 +222,32 @@ async def test_ttl_cache_serves_stale_value_on_failure():
     assert await cache.get(broken) == {"v": 1}      # eski qiymat (max_stale ichida)
     assert await TTLCache(ttl=0).get(broken) is None
 
+
+
+async def test_read_json_stops_at_limit_for_chunked_body(aiohttp_client):
+    """Content-Length siz (chunked) katta body butunlay xotiraga o'qilmaydi — chegarada to'xtaydi."""
+    from aiohttp import web
+
+    seen = {}
+
+    async def handler(request):
+        body = await http_utils.read_json(request, max_bytes=4096)
+        seen["received"] = request.content.total_bytes
+        return web.Response(status=400 if body is None else 204)
+
+    app = web.Application(client_max_size=52 * 1024 * 1024)
+    app.router.add_post("/t", handler)
+    client = await aiohttp_client(app)
+
+    async def big():
+        for _ in range(160):              # 10 MB
+            yield b"x" * 65536
+
+    assert (await client.post("/t", data=big())).status == 400
+    assert seen["received"] < 1024 * 1024
+
+    async def small():
+        yield b'{"visitor_id": "abc"}'
+
+    assert (await client.post("/t", data=small())).status == 204
+    assert (await client.post("/t", json={"a": 1})).status == 204

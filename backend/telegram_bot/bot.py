@@ -44,9 +44,10 @@ from aiogram.utils.token import TokenValidationError  # noqa: E402
 from aiohttp import web  # noqa: E402
 
 from backend.api_server import create_app  # noqa: E402
-from core.database import db  # noqa: E402
+from core.database import DBUnavailable, db  # noqa: E402
 from core.redis_manager import redis_mgr  # noqa: E402
 from core.scheduler_manager import scheduler  # noqa: E402
+from core.settings import settings  # noqa: E402
 from telegram_bot.admin_panel import register_admin_handlers  # noqa: E402
 from telegram_bot.handlers import create_bank_comparison_router, create_basic_router  # noqa: E402
 from telegram_bot.middleware import setup_middlewares  # noqa: E402
@@ -61,13 +62,14 @@ BOT_COMMANDS = [
 # ── Bot va dispatcher ─────────────────────────────────────────────────────────
 
 def init_sentry() -> None:
-    """Sentry faqat SENTRY_DSN berilganda yoqiladi."""
-    if not config.SENTRY_DSN:
+    """Sentry faqat DSN berilganda yoqiladi: admin panel sozlamasi (sentry_dsn) → env SENTRY_DSN."""
+    dsn = settings.get("sentry_dsn")
+    if not dsn:
         return
     try:
         import sentry_sdk
 
-        sentry_sdk.init(dsn=config.SENTRY_DSN, traces_sample_rate=0.0, send_default_pii=False)
+        sentry_sdk.init(dsn=dsn, traces_sample_rate=0.0, send_default_pii=False)
         logger.info("Sentry yoqildi")
     except Exception as e:
         logger.warning("Sentry ishga tushmadi: %s", type(e).__name__)
@@ -169,6 +171,7 @@ def register_webhook_handler(app: web.Application, bot: Bot, dp: Dispatcher) -> 
 # ── Servislar ─────────────────────────────────────────────────────────────────
 
 async def start_background_services(bot: Optional[Bot]) -> None:
+    # Kanal(lar) har tickda admin panel sozlamasidan (channel_id) olinadi; bu ro'yxat — zaxira
     scheduler.init(bot, config.CHANNELS if bot else [])
     scheduler.start()
     if bot:
@@ -194,14 +197,30 @@ async def wait_for_stop() -> None:
     await stop.wait()
 
 
+async def prepare_data() -> None:
+    """
+    DB ulangandan keyin bir martalik ishlar: sozlamalarni o'qish (Sentry DSN ham shu yerda),
+    bank mahsulotlarini boshlang'ich to'ldirish, restart sababli uzilgan broadcastlarni belgilash.
+    """
+    from backend.admin_handler import mark_interrupted_broadcasts
+    from backend.bank_products import seed_if_empty
+
+    await settings.refresh(force=True)
+    for task in (seed_if_empty, mark_interrupted_broadcasts):
+        try:
+            await task()
+        except DBUnavailable:
+            logger.warning("Boshlang'ich ish bajarilmadi (DB yo'q): %s", task.__name__)
+
+
 async def main() -> None:
+    # DB port ochilishidan OLDIN: Render uyg'otgan birinchi so'rov 503 olmasin
+    await db.connect(config.DATABASE_URL)
+    await prepare_data()
     init_sentry()
     bot = await create_bot()
     dp = build_dispatcher(bot) if bot else None
     use_webhook = bool(bot and config.WEBHOOK_URL)
-
-    # DB port ochilishidan OLDIN: Render uyg'otgan birinchi so'rov 503 olmasin
-    await db.connect(config.DATABASE_URL)
     await redis_mgr.connect(config.REDIS_URL)
 
     app = create_app(bot=bot)

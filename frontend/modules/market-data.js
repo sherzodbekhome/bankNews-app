@@ -15,7 +15,7 @@
   var cachedData = null;
 
   function state() { return window.__BN_STATE || {}; }
-  function localHost() { return /^(localhost|127\\.0.0.1)$/.test(location.hostname); }
+  function localHost() { return /^(localhost|127\.0\.0.1)$/.test(location.hostname); }
   function sources() { return localHost() ? [BANKS_LOCAL, BANKS_URL] : [BANKS_URL, BANKS_LOCAL]; }
   function call(name) {
     if (typeof window[name] === 'function') return window[name].apply(window, Array.prototype.slice.call(arguments, 1));

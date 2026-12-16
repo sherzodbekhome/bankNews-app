@@ -221,10 +221,28 @@ QOIDALAR:
 
 
 _analyzer: Optional[AIAnalyzer] = None
+_analyzer_config: Optional[tuple] = None
+
+
+def current_ai_config() -> tuple:
+    """
+    (kalitlar, model) — admin panel sozlamalaridan (DB → env → standart).
+    ai_enabled o'chiq bo'lsa kalitlar bo'sh: analyzer "o'chiq" va chaqiruvchilar zaxira matn ishlatadi.
+    """
+    from core.settings import settings, split_csv
+
+    model = settings.get("gemini_model") or GEMINI_MODEL
+    if not settings.get("ai_enabled"):
+        return (), model
+    return tuple(split_csv(settings.get("gemini_api_key"))), model
 
 
 def get_ai_analyzer() -> AIAnalyzer:
-    global _analyzer
-    if _analyzer is None:
-        _analyzer = AIAnalyzer()
+    """Sozlama (kalit/model/yoqilgan) o'zgarsa analyzer qayta yaratiladi — server restartisiz."""
+    global _analyzer, _analyzer_config
+    wanted = current_ai_config()
+    if _analyzer is None or wanted != _analyzer_config:
+        keys, model = wanted
+        _analyzer = AIAnalyzer(keys=list(keys), model=model)
+        _analyzer_config = wanted
     return _analyzer

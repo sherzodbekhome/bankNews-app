@@ -164,9 +164,12 @@ def fallback_analysis(ctx: dict) -> str:
 
 
 async def _build_payload() -> Optional[tuple]:
+    from core.settings import settings
     from telegram_bot.ai_analyzer import get_ai_analyzer
     from telegram_bot.html_text import to_plain_text
 
+    # Admin panelda o'zgartirilgan Gemini kaliti/modeli yoki ai_enabled darhol kuchga kirsin
+    await settings.refresh()
     ctx = await build_market_context()
     if ctx is None:
         return None

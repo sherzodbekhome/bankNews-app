@@ -122,6 +122,8 @@
       photo_url: user.photoURL || '',
       is_admin: false,
       provider: user.providerData && user.providerData[0] ? user.providerData[0].providerId : 'google.com',
+      // Pochta + parol foydalanuvchisi pochtasini tasdiqlaganmi (email-auth.js eslatma ko'rsatadi)
+      email_verified: !!user.emailVerified,
       verified: false,
     };
     setAuthUser(base);
@@ -135,6 +137,9 @@
       state().AUTH_ERR = '';
       setAuthUser(Object.assign({}, base, data.user || {}, {
         provider: base.provider,
+        // Server ismni bo'sh qaytarsa (token ichida "name" yo'q) — Firebase'dagi ism saqlanadi
+        name: (data.user && data.user.name) || base.name,
+        email_verified: base.email_verified,
         verified: true,
         is_admin: !!(data.user && data.user.is_admin),
       }));
@@ -162,6 +167,17 @@
       throw caught;
     });
     return firebaseLoading;
+  }
+
+  // Pochta tasdiqlangandan yoki ism o'zgargandan keyin: Firebase foydalanuvchisi va ID token
+  // yangilanadi, so'ng serverdagi profil (is_admin ham) qayta olinadi
+  async function refreshFirebaseUser() {
+    if (!firebaseAuth || !firebaseAuth.currentUser) return null;
+    var user = firebaseAuth.currentUser;
+    await user.reload();
+    await user.getIdToken(true);
+    await onFirebaseAuth(firebaseAuth.currentUser);
+    return firebaseAuth.currentUser;
   }
 
   async function getAuthToken() {
@@ -196,6 +212,7 @@
     _setAuthUser: { configurable: true, value: setAuthUser },
     tgLogin: { configurable: true, value: telegramLogin },
     loadFirebase: { configurable: true, value: loadFirebase },
+    refreshFirebaseUser: { configurable: true, value: refreshFirebaseUser },
     getAuthToken: { configurable: true, value: getAuthToken },
     _initAuth: { configurable: true, value: initAuth },
   });
@@ -203,6 +220,7 @@
   window.BankNewsAuth = Object.freeze({
     getAuthToken: getAuthToken,
     loadFirebase: loadFirebase,
+    refreshUser: refreshFirebaseUser,
     loginTelegram: telegramLogin,
     init: initAuth,
   });

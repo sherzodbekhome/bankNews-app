@@ -74,6 +74,15 @@ BANKS_DATA_URL = os.getenv(
 
 MINI_APP_URL = os.getenv("MINI_APP_URL", "https://sherzodbekhome.github.io/bankNews-app/frontend/")
 
+# Admin paneldagi sirlarni (Gemini, GitHub token...) DB da shifrlash kaliti (Fernet).
+# Bo'sh bo'lsa BOT_TOKEN dan hosil qilinadi — lekin BOT_TOKEN almashsa sirlar o'qilmay qoladi
+SETTINGS_KEY = os.getenv("SETTINGS_KEY", "").strip()
+
+# "Ma'lumot manbasi" sahifasi: update-banks.yml workflow qaysi repoda (GitHub public API)
+GITHUB_REPO = os.getenv("GITHUB_REPO", "sherzodbekhome/bankNews-app").strip()
+GITHUB_BRANCH = os.getenv("GITHUB_BRANCH", "main").strip() or "main"
+DATA_WORKFLOW = "update-banks.yml"
+
 # Logging
 LOG_LEVEL = os.getenv("LOG_LEVEL", "INFO").strip().upper() or "INFO"
 LOG_FORMAT = "%(asctime)s [%(name)s] %(levelname)s %(message)s"

@@ -1,4 +1,4 @@
-﻿// ── TELEGRAM ──
+// ── TELEGRAM ──
 const tg=window.Telegram?.WebApp;
 // Telegram metodi shu versiyada bormi (brauzerda skript yuklansa ham initData bo'sh, versiya 6.0 bo'ladi)
 const tgSupports=ver=>!!(tg?.initData&&tg.isVersionAtLeast?.(ver));
@@ -253,96 +253,7 @@ document.addEventListener('input',e=>{
 // ── STATE ──
 
 // ── I18N ──
-const I18N={
-  uz:{
-    sub:"Moliyaviy Bozor Ma'lumotlari",t0:"Valyuta Kurslari",t1:"Kriptovalyuta",t2:"Moliyaviy Kalkulyator",t3:"Qimmatbaho Metallar",
-    nav_ai:"AI Bozor Tahlili",nav_settings:"Sozlamalar",nav_premium:"Premium",
-    loading:"Ma'lumotlar yuklanmoqda...",cbu_rates:"Markaziy Bank Rasmiy Kurslari",bank_rates:"Tijorat Banklari Kurslari",
-    crypto_usd:"Kriptovalyuta — USD",crypto_uzs:"So'mdagi Ekvivalent",metals_title:"Qimmatbaho Metallar Bozori",
-    metals_uzs:"So'mdagi Ekvivalent",amount:"Summa",select_cur:"Valyutani tanlang",
-    calc_btn:"Hisoblash",result:"Hisoblash Natijasi",err:"Internet aloqasini tekshiring va qayta urinib ko'ring",
-    buy:"Sotib olish kursi",sell:"Sotish kursi",bank:"Bank",per_gram:"1 gramm",
-    chart_title:"30 Kunlik Valyuta Kursi Dinamikasi",chart_empty:"Kurs tarixi ma'lumotlari shakllantirilmoqda...",
-    sub_desc:"Har kuni 09:45 va 18:00 da Markaziy Bank va tijorat banklari kurslari yuboriladi.",
-    soz_title:"Sozlamalar",soz_sub:"Interfeys tili, mavzu va bildirishnomalar",
-    soz_premium:"Premium Tarifga O'tish",soz_premium_sub:"Cheksiz funksiyalar va sun'iy intellekt tahlili",
-    soz_account:"Foydalanuvchi Hisobi",soz_lang_lbl:"Interfeys tili",soz_theme_sec:"Interfeys ko'rinishi",
-    soz_theme:"Rang sxemasi",soz_notif:"Bildirishnomalar",
-    soz_daily:"Kunlik kurs bildirishi",soz_alerts:"Narx chegarasi ogohlantirishlari",
-    soz_about:"Ilova haqida ma'lumot",soz_channel:"Rasmiy axborot kanali",soz_version:"Versiya",
-  },
-  uz_cyr:{
-    sub:"Молиявий Бозор Маълумотлари",t0:"Валюта Курслари",t1:"Криптовалюта",t2:"Молиявий Калкулятор",t3:"Қимматбаҳо Металлар",
-    nav_ai:"AI Бозор Таҳлили",nav_settings:"Созламалар",nav_premium:"Премиум",
-    loading:"Маълумотлар юкланмоқда...",cbu_rates:"Марказий Банк Расмий Курслари",bank_rates:"Тижорат Банклари Курслари",
-    crypto_usd:"Криптовалюта — USD",crypto_uzs:"Сўмдаги Эквивалент",metals_title:"Қимматбаҳо Металлар Бозори",
-    metals_uzs:"Сўмдаги Эквивалент",amount:"Сумма",select_cur:"Валютани танланг",
-    calc_btn:"Ҳисоблаш",result:"Ҳисоблаш Натижаси",err:"Интернет алоқасини текшириб, қайта уриниб кўринг",
-    buy:"Сотиб олиш курси",sell:"Сотиш курси",bank:"Банк",per_gram:"1 грамм",
-    chart_title:"30 Кунлик Валюта Курси Динамикаси",chart_empty:"Курс тарихи маълумотлари шаклланмоқда...",
-    sub_desc:"Ҳар куни 09:45 ва 18:00 да Марказий банк ва тижорат банклари курслари юборилади.",
-    soz_title:"Созламалар",soz_sub:"Интерфейс тили, мавзу ва билдиришномалар",
-    soz_premium:"Премиум Тарифга Ўтиш",soz_premium_sub:"Чексиз функциялар ва сунъий интеллект таҳлили",
-    soz_account:"Фойдаланувчи Ҳисоби",soz_lang_lbl:"Интерфейс тили",soz_theme_sec:"Интерфейс кўриниши",
-    soz_theme:"Ранг схемаси",soz_notif:"Билдиришномалар",
-    soz_daily:"Кунлик курс билдириши",soz_alerts:"Нарх чегараси огоҳлантиришлари",
-    soz_about:"Илова ҳақида маълумот",soz_channel:"Расмий ахборот канали",soz_version:"Версия",
-  },
-  qqp:{
-    sub:"Maliyelik Bazar Maǵlıwmatları",t0:"Valyuta Kursleri",t1:"Kriptovalyuta",t2:"Maliyelik Kalkulyator",t3:"Qımbat Metallar",
-    nav_ai:"AI Bazar Analizi",nav_settings:"Sazlamalar",nav_premium:"Premium",
-    loading:"Maǵlıwmatlar júkleniwde...",cbu_rates:"Oraylıq Bank Resmiy Kursleri",bank_rates:"Tiykarlı Banklar Kursleri",
-    crypto_usd:"Kriptovalyuta — USD",crypto_uzs:"Sómdegi Ekvivalent",metals_title:"Qımbat Metallar Bazarı",
-    metals_uzs:"Sómdegi Ekvivalent",amount:"Summa",select_cur:"Valyutanı tańlań",
-    calc_btn:"Esaplań",result:"Esaplaw Nátiyjesi",err:"Internet baylanısın tekserip, qayta urınıp kóriń",
-    buy:"Satıp alıw kursi",sell:"Satıw kursi",bank:"Bank",per_gram:"1 gramm",
-    chart_title:"30 Kúnlik Valyuta Kursi Dinamikası",chart_empty:"Kurs tariyxı maǵlıwmatları jiynalıwda...",
-    sub_desc:"Hár kúni 09:45 hám 18:00 de Oraylıq bank hám tiykarlı banklar kursleri jiberiledi.",
-    soz_title:"Sazlamalar",soz_sub:"Interfeys tili, tema hám xabarlamalar",
-    soz_premium:"Premium Tarifke Ótiw",soz_premium_sub:"Sheksiz funkciyalar hám sun'iy intellekt analizi",
-    soz_account:"Paydalanıwshı Esabı",soz_lang_lbl:"Interfeys tili",soz_theme_sec:"Interfeys kórinisi",
-    soz_theme:"Reń sxemasi",soz_notif:"Xabarlamalar",
-    soz_daily:"Kúnlik kurs xabarı",soz_alerts:"Baǵa shegara eskertpeleri",
-    soz_about:"Ilova haqqında maǵlıwmat",soz_channel:"Resmiy axborat kanali",soz_version:"Versiya",
-  },
-  ru:{
-    sub:"Финансовые Рыночные Данные",t0:"Валютные Курсы",t1:"Криптовалюта",t2:"Финансовый Калькулятор",t3:"Драгоценные Металлы",
-    nav_ai:"AI Анализ Рынка",nav_settings:"Настройки",nav_premium:"Премиум",
-    loading:"Загрузка данных...",cbu_rates:"Официальные Курсы ЦБ",bank_rates:"Курсы Коммерческих Банков",
-    crypto_usd:"Криптовалюта — USD",crypto_uzs:"Эквивалент в Сумах",metals_title:"Рынок Драгоценных Металлов",
-    metals_uzs:"Эквивалент в Сумах",amount:"Сумма",select_cur:"Выберите валюту",
-    calc_btn:"Рассчитать",result:"Результат расчёта",err:"Проверьте интернет-соединение и повторите попытку",
-    buy:"Курс покупки",sell:"Курс продажи",bank:"Банк",per_gram:"1 грамм",
-    chart_title:"Динамика курса за 30 дней",chart_empty:"Исторические данные накапливаются...",
-    sub_desc:"Ежедневно в 09:45 и 18:00 публикуются курсы ЦБ и коммерческих банков.",
-    soz_title:"Настройки",soz_sub:"Язык интерфейса, тема и уведомления",
-    soz_premium:"Перейти на Premium тариф",soz_premium_sub:"Безлимитный доступ и анализ ИИ",
-    soz_account:"Учётная запись",soz_lang_lbl:"Язык интерфейса",soz_theme_sec:"Оформление интерфейса",
-    soz_theme:"Цветовая схема",soz_notif:"Уведомления",
-    soz_daily:"Ежедневная рассылка курсов",soz_alerts:"Уведомления о ценовых порогах",
-    soz_about:"О приложении",soz_channel:"Официальный информационный канал",soz_version:"Версия",
-  },
-  en:{
-    sub:"Financial Market Intelligence",t0:"Exchange Rates",t1:"Cryptocurrency",t2:"Financial Calculator",t3:"Precious Metals",
-    nav_ai:"AI Market Analysis",nav_settings:"Settings",nav_premium:"Premium",
-    loading:"Loading data...",cbu_rates:"Central Bank Official Rates",bank_rates:"Commercial Bank Rates",
-    crypto_usd:"Cryptocurrency — USD",crypto_uzs:"UZS Equivalent",metals_title:"Precious Metals Market",
-    metals_uzs:"UZS Equivalent",amount:"Amount",select_cur:"Select currency",
-    calc_btn:"Calculate",result:"Calculation Result",err:"Check your internet connection and try again",
-    buy:"Buy rate",sell:"Sell rate",bank:"Bank",per_gram:"1 gram",
-    chart_title:"30-Day Exchange Rate Dynamics",chart_empty:"Historical rate data is being accumulated...",
-    sub_desc:"Central Bank and commercial bank rates are published daily at 09:45 and 18:00.",
-    soz_title:"Settings",soz_sub:"Interface language, theme and notifications",
-    soz_premium:"Upgrade to Premium",soz_premium_sub:"Unlimited access & AI analysis",
-    soz_account:"User Account",soz_lang_lbl:"Interface Language",soz_theme_sec:"Interface Theme",
-    soz_theme:"Color Scheme",soz_notif:"Notifications",
-    soz_daily:"Daily rate newsletter",soz_alerts:"Price threshold alerts",
-    soz_about:"About the app",soz_channel:"Official information channel",soz_version:"Version",
-  },
-};
 const tx=k=>(I18N[STATE.LANG]||I18N.uz)[k]||k;
-const LANG_LABELS={uz:"O'zbekcha",uz_cyr:'Ўзбекча',qqp:'Qaraqalpaqsha',en:'English',ru:'Русский'};
-const LANG_CODES=['uz','uz_cyr','qqp','en','ru'];
 function applyLang(){
   document.querySelectorAll('[data-i]').forEach(e=>{e.textContent=tx(e.dataset.i)});
   document.documentElement.lang=STATE.LANG;
@@ -358,14 +269,6 @@ function applyLang(){
 //  - foydalanuvchi o'zi tanlamagan (bn_theme_manual yo'q) va ilova Telegram ichida →
 //    Telegram mavzusiga ergashamiz (Mini App chatdagi rang bilan bir xil ochilsin);
 //  - aks holda saqlangan tanlov (standart: yorug').
-const THEME_LABELS={system:'Tizimli',light:'Yorqin',dark:'Qorong\'i'};
-const THEME_ICONS_SVG={
-  system:`<svg width="20" height="20" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" aria-hidden="true"><path d="M12 2v2M12 20v2M4.93 4.93l1.41 1.41M17.66 17.66l1.41 1.41M2 12h2M20 12h2M4.93 19.07l1.41-1.41M17.66 6.34l1.41-1.41"/><path d="M12 7a5 5 0 0 1 0 10V7z" fill="currentColor" stroke="none"/><circle cx="12" cy="12" r="5"/></svg>`,
-  light:`<svg width="20" height="20" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" aria-hidden="true"><circle cx="12" cy="12" r="5"/><path d="M12 2v2M12 20v2M4.93 4.93l1.41 1.41M17.66 17.66l1.41 1.41M2 12h2M20 12h2M4.93 19.07l1.41-1.41M17.66 6.34l1.41-1.41"/></svg>`,
-  dark:`<svg width="20" height="20" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><path d="M21 12.79A9 9 0 1 1 11.21 3 7 7 0 0 0 21 12.79z"/></svg>`
-};
-// Fon ranglari style.css dagi --bg bilan bir xil (theme-color meta va Telegram sarlavhasi uchun)
-const THEME_BG={light:'#f4f6f9',dark:'#0a1628'};
 const _darkMQ=window.matchMedia?window.matchMedia('(prefers-color-scheme: dark)'):null;
 // telegram-web-app.js oddiy brauzerda ham yuklanadi (colorScheme doim 'light') —
 // shuning uchun haqiqatan Telegram ichidamizmi, alohida tekshiramiz.
@@ -518,10 +421,6 @@ if(clkEl){
 // Bo'limlar NOMI bo'yicha yo'naltiriladi: goTab('portfolio'). Oldin DOM indeksi ishlatilardi va
 // goTab(3) Portfelni, goTab(4) bo'sh sahifani ochardi — chalkashlik shundan edi.
 // Eski raqamli chaqiruvlar ham ishlaydi (TAB_BY_INDEX — .sec elementlarining DOM tartibi).
-const TAB_SECTIONS={home:'s0',crypto:'s1',calc:'s2',portfolio:'s4',metals:'s3',profile:'s5',ai:'s-ai',settings:'s-soz',premium:'s-prem'};
-const TAB_BY_INDEX=['home','crypto','calc','portfolio','metals','profile','ai','settings','premium'];
-// Mobil pastki menyuda o'z tugmasi yo'q bo'limlar: qaysi tugma yoritiladi va "orqaga" qayerga qaytaradi
-const TAB_PARENT={crypto:'home',portfolio:'home',metals:'home',premium:'settings'};
 let _activeTab='home';
 function activeTab(){return _activeTab;}
 function _tabName(t){
@@ -565,13 +464,6 @@ function goTab(t){
 }
 
 // Pastki menyu yorliqlari — QISQA matn (applyLang uzun sarlavhalarni qo'ymasin, 360px ga sig'sin)
-const NAV_LABELS={
-  uz:    {home:'Kurslar',crypto:'Kripto',metals:'Metallar',ai:'AI Tahlil',calc:'Hisob',calc_long:'Kalkulyator',portfolio:'Portfel',settings:'Sozlamalar',profile:'Profil'},
-  uz_cyr:{home:'Курслар',crypto:'Крипто',metals:'Металлар',ai:'AI Таҳлил',calc:'Ҳисоб',calc_long:'Калкулятор',portfolio:'Портфел',settings:'Созламалар',profile:'Профил'},
-  qqp:   {home:'Kursler',crypto:'Kripto',metals:'Metallar',ai:'AI Analiz',calc:'Esap',calc_long:'Kalkulyator',portfolio:'Portfel',settings:'Sazlamalar',profile:'Profil'},
-  ru:    {home:'Курсы',crypto:'Крипто',metals:'Металлы',ai:'AI Анализ',calc:'Расчёт',calc_long:'Калькулятор',portfolio:'Портфель',settings:'Настройки',profile:'Профиль'},
-  en:    {home:'Rates',crypto:'Crypto',metals:'Metals',ai:'AI',calc:'Calc',calc_long:'Calculator',portfolio:'Portfolio',settings:'Settings',profile:'Profile'},
-};
 function applyNavLabels(){
   const L=NAV_LABELS[STATE.LANG]||NAV_LABELS.uz;
   document.querySelectorAll('[data-nav-i]').forEach(e=>{const k=e.dataset.navI;if(L[k])e.textContent=L[k];});
@@ -605,38 +497,6 @@ new MutationObserver(muts=>{
 }).observe(document.body,{childList:true,subtree:true});
 
 // ── DATA REFS ──
-const FL={USD:'us',EUR:'eu',RUB:'ru',GBP:'gb',CNY:'cn',KZT:'kz',TRY:'tr',JPY:'jp',CHF:'ch',UZS:'uz'};
-const NM={
-  uz:{USD:'AQSH dollari',EUR:'Evro',RUB:'Rossiya rubli',GBP:'Britaniya funti',CNY:'Xitoy yuani',KZT:'Qozog\'iston tengesi',TRY:'Turk lirasi',JPY:'Yaponiya iyenasi',CHF:'Shveytsariya franki'},
-  ru:{USD:'Доллар США',EUR:'Евро',RUB:'Рубль',GBP:'Фунт стерлингов',CNY:'Китайский юань',KZT:'Тенге',TRY:'Турецкая лира',JPY:'Йена',CHF:'Швейцарский франк'},
-  en:{USD:'US Dollar',EUR:'Euro',RUB:'Russian Ruble',GBP:'British Pound',CNY:'Chinese Yuan',KZT:'Kazakhstani Tenge',TRY:'Turkish Lira',JPY:'Japanese Yen',CHF:'Swiss Franc'},
-};
-// CoinGecko rasmiy logo URL lari
-const CLOGO={
-  BTC:'https://assets.coingecko.com/coins/images/1/small/bitcoin.png',
-  ETH:'https://assets.coingecko.com/coins/images/279/small/ethereum.png',
-  TON:'https://assets.coingecko.com/coins/images/17980/small/ton_symbol.png',
-  BNB:'https://assets.coingecko.com/coins/images/825/small/bnb-icon2_2x.png',
-  SOL:'https://assets.coingecko.com/coins/images/4128/small/solana.png',
-  USDT:'https://assets.coingecko.com/coins/images/325/small/Tether.png',
-};
-// Metal SVG logolar (inline, hech qanday tashqi URL kerak emas)
-const MLOGO={
-  XAU:`<svg viewBox="0 0 40 40" xmlns="http://www.w3.org/2000/svg"><defs><radialGradient id="au" cx="35%" cy="30%"><stop stop-color="#FFE566"/><stop offset="1" stop-color="#A87010"/></radialGradient></defs><circle cx="20" cy="20" r="20" fill="url(#au)"/><text x="20" y="25" text-anchor="middle" font-size="14" font-weight="bold" fill="#5a3200" font-family="serif">Au</text></svg>`,
-  XAG:`<svg viewBox="0 0 40 40" xmlns="http://www.w3.org/2000/svg"><defs><radialGradient id="ag" cx="35%" cy="30%"><stop stop-color="#eef2f8"/><stop offset="1" stop-color="#7a8a9a"/></radialGradient></defs><circle cx="20" cy="20" r="20" fill="url(#ag)"/><text x="20" y="25" text-anchor="middle" font-size="14" font-weight="bold" fill="#2a3a4a" font-family="serif">Ag</text></svg>`,
-  XPT:`<svg viewBox="0 0 40 40" xmlns="http://www.w3.org/2000/svg"><defs><radialGradient id="pt" cx="35%" cy="30%"><stop stop-color="#d8eaf8"/><stop offset="1" stop-color="#506070"/></radialGradient></defs><circle cx="20" cy="20" r="20" fill="url(#pt)"/><text x="20" y="25" text-anchor="middle" font-size="14" font-weight="bold" fill="#102030" font-family="serif">Pt</text></svg>`,
-  XPD:`<svg viewBox="0 0 40 40" xmlns="http://www.w3.org/2000/svg"><defs><radialGradient id="pd" cx="35%" cy="30%"><stop stop-color="#ead8ea"/><stop offset="1" stop-color="#705870"/></radialGradient></defs><circle cx="20" cy="20" r="20" fill="url(#pd)"/><text x="20" y="25" text-anchor="middle" font-size="14" font-weight="bold" fill="#301030" font-family="serif">Pd</text></svg>`,
-};
-// Binance zaxira manbasi uchun: belgi → CoinGecko id va nom (detal grafigi CoinGecko id talab qiladi)
-const CG_IDS={BTC:['bitcoin','Bitcoin'],ETH:['ethereum','Ethereum'],BNB:['binancecoin','BNB'],SOL:['solana','Solana'],
-  TON:['the-open-network','Toncoin'],XRP:['ripple','XRP'],ADA:['cardano','Cardano'],DOGE:['dogecoin','Dogecoin'],USDT:['tether','Tether']};
-const MDATA={XAU:{cls:'g'},XAG:{cls:'s'},XPT:{cls:'p'},XPD:{cls:'pd'}};
-const MNAME={
-  uz:{XAU:'Oltin',XAG:'Kumush',XPT:'Platina',XPD:'Palladiy'},
-  ru:{XAU:'Золото',XAG:'Серебро',XPT:'Платина',XPD:'Палладий'},
-  en:{XAU:'Gold',XAG:'Silver',XPT:'Platinum',XPD:'Palladium'},
-};
-
 
 // ── RAQAM FORMATI — butun ilova uchun YAGONA oila (fmtFull / fmt / fmtBig) ──
 // Asosi CalcCore.formatNumber (frontend/tests da testlangan): minglar tor bo'shliq U+202F,
@@ -1461,60 +1321,7 @@ function renderMetals(){
   renderMetalsGrid();
 }
 
-// ── BANK STAVKALARI ──
-// Taxminiy yillik stavkalar (so'mdagi omonat/iste'mol krediti). Nomlar banks_data.json dagi
-// bank.uz yozilishiga mos (TBC Bank va Trastbank u ro'yxatda yo'q). UI'da sanasi ko'rsatiladi.
-// TODO: stavkalar bank saytlaridan tekshirilmagan — har chorakda yangilab, RATES_AS_OF ni o'zgartiring.
-const RATES_AS_OF='2026 holatiga';
-const DEP_BANKS=[
-  {name:'Anorbank',             dep:25.5, minAmt:500000},
-  {name:'TBC Bank',             dep:25,   minAmt:1000000},
-  {name:'Kapitalbank',          dep:24,   minAmt:1000000},
-  {name:'Davr bank',            dep:24,   minAmt:500000},
-  {name:'Hamkorbank',           dep:23.5, minAmt:1000000},
-  {name:'Ipak Yuli Bank',       dep:23,   minAmt:1000000},
-  {name:'Trastbank',            dep:23,   minAmt:500000},
-  {name:'Agrobank',             dep:22,   minAmt:500000},
-  {name:'Asakabank',            dep:22,   minAmt:1000000},
-  {name:'Xalq Banki',           dep:21,   minAmt:500000},
-  {name:'Ziraat Bank',          dep:20,   minAmt:1000000},
-  {name:'O‘zsanoatqurilishbank',dep:20,   minAmt:500000},
-];
-const KRED_BANKS=[
-  {name:'Xalq Banki',           kred:22, max:500000000},
-  {name:'Agrobank',             kred:23, max:200000000},
-  {name:'Asakabank',            kred:24, max:300000000},
-  {name:'O‘zsanoatqurilishbank',kred:24, max:200000000},
-  {name:'TBC Bank',             kred:25, max:150000000},
-  {name:'Ipak Yuli Bank',       kred:25, max:200000000},
-  {name:'Kapitalbank',          kred:26, max:250000000},
-  {name:'Hamkorbank',           kred:26, max:200000000},
-  {name:'Davr bank',            kred:27, max:100000000},
-  {name:'Trastbank',            kred:27, max:100000000},
-  {name:'Anorbank',             kred:28, max:150000000},
-];
-
 // ── CURRENCY PICKER ──
-const CPICK_ITEMS=[
-  {code:'USD',name:'AQSH dollari',    type:'fiat'},
-  {code:'EUR',name:'Evro',            type:'fiat'},
-  {code:'RUB',name:'Rossiya rubli',   type:'fiat'},
-  {code:'GBP',name:'Britaniya funti', type:'fiat'},
-  {code:'CNY',name:'Xitoy yuani',     type:'fiat'},
-  {code:'KZT',name:'Qozogiston tengesi',type:'fiat'},
-  {code:'UZS',name:"O'zbek so'mi",   type:'fiat'},
-  {code:'BTC',name:'Bitcoin',         type:'crypto'},
-  {code:'ETH',name:'Ethereum',        type:'crypto'},
-  {code:'USDT',name:'Tether (USDT)',  type:'crypto'},
-  {code:'TON',name:'TON',             type:'crypto'},
-  {code:'SOL',name:'Solana',          type:'crypto'},
-  {code:'XAU',name:'Oltin (Gold)',    type:'metal'},
-];
-const CPICK_GROUPS=[
-  {label:'💱 Valyutalar', type:'fiat'},
-  {label:'₿ Kriptovalyuta', type:'crypto'},
-  {label:'🏅 Qimmatli metallar', type:'metal'},
-];
 let _cpickTarget=null;
 
 // Bayroqlar o'z serverimizda (frontend/flags/*.svg): flagcdn noto'g'ri o'lchamlarda 404 qaytarib,
@@ -1677,22 +1484,25 @@ function renderSchedule(){
 }
 
 // ── CALC MODE ──
-const ALL_CALC_MODES=['valyuta','kredit','depozit','maosh','bankcomp','maqsad','foyda','stavkadep','stavkakred'];
 let calcMode='valyuta';
-const CALC_MODE_LABELS={valyuta:'Valyuta konvertatsiyasi',kredit:'Kredit kalkulyatori',depozit:'Depozit kalkulyatori',maosh:'Mehnat haqi kalkulyatori',bankcomp:'Bank kurslari taqqoslamasi',maqsad:'Moliyaviy maqsad rejalashtiruvchi',foyda:'Investitsiya P&L tahlili',stavkadep:'Depozit stavkalari taqqoslamasi',stavkakred:'Kredit stavkalari taqqoslamasi'};
 function setCalcMode(mode){
   haptic('select');
   calcMode=mode;
   ALL_CALC_MODES.forEach(m=>{
     const el=document.getElementById('calc-'+m);
-    if(el) el.style.display=m===mode?'block':'none';
+    if(el){
+      el.style.display=m===mode?'block':'none';
+      el.setAttribute('aria-hidden',String(m!==mode));
+    }
   });
   // Tugma data-mode atributi bo'yicha yoritiladi — ALL_CALC_MODES tartibi tugmalar
   // tartibidan farq qilgani uchun oldin 9 rejimdan 6 tasida noto'g'ri tab yonardi
   document.querySelectorAll('.ctab[data-mode]').forEach(b=>{
     const on=b.dataset.mode===mode;
     b.classList.toggle('on',on);
-    b.setAttribute('aria-pressed',String(on));
+    b.setAttribute('aria-selected',String(on));
+    b.tabIndex=on?0:-1;
+    b.removeAttribute('aria-pressed');
     if(on) b.scrollIntoView?.({block:'nearest',inline:'nearest'});
   });
   const badge=document.getElementById('calcModeBadge');
@@ -1707,6 +1517,22 @@ function setCalcMode(mode){
   else if(mode==='stavkadep') doStavkaDep();
   else if(mode==='stavkakred') doStavkaKred();
 }
+document.addEventListener('keydown',e=>{
+  const tab=e.target.closest?.('.ctab[role="tab"]');
+  if(!tab||!['ArrowLeft','ArrowRight','Home','End'].includes(e.key)) return;
+  const tabs=[...document.querySelectorAll('.ctab[role="tab"]')];
+  const current=tabs.indexOf(tab);
+  if(current<0) return;
+  let next=current;
+  if(e.key==='ArrowRight') next=(current+1)%tabs.length;
+  else if(e.key==='ArrowLeft') next=(current-1+tabs.length)%tabs.length;
+  else if(e.key==='Home') next=0;
+  else if(e.key==='End') next=tabs.length-1;
+  e.preventDefault();
+  const target=tabs[next];
+  setCalcMode(target.dataset.mode);
+  target.focus();
+});
 function kqa(id,v){
   document.getElementById(id).value=v;
   // Oldin 'sdAmt'/'skMonth' tezkor tugmalari doMaosh ni chaqirardi — prefiks bo'yicha aniq yo'naltiramiz
@@ -1718,126 +1544,6 @@ function kqa(id,v){
   else doMaosh();
 }
 
-// Input qiymati: bo'sh/noto'g'ri bo'lsa NaN (0 bilan adashtirmaslik uchun)
-const _num=id=>{const v=document.getElementById(id)?.value;return v===''||v==null?NaN:Number(v);};
-function _setText(id,txt){const el=document.getElementById(id);if(el) el.textContent=txt;}
-function _calcErr(id,msg){
-  const el=document.getElementById(id);
-  if(!el) return;
-  el.textContent=msg||'';
-  el.style.display=msg?'block':'none';
-}
-
-// ── KREDIT KALKULYATORI ──
-let kreditType=localStorage.getItem('bn_kred_type')==='differential'?'differential':'annuity';
-function setKreditType(type){
-  haptic('select');
-  kreditType=type==='differential'?'differential':'annuity';
-  try{localStorage.setItem('bn_kred_type',kreditType);}catch(_){}
-  doKredit();
-}
-// Formadagi qiymatlardan natija (yoki null). Butun oy va 0% stavka (muddatli to'lov) qo'llab-quvvatlanadi.
-function _kreditCalc(){
-  const args={principal:_num('kAmt'),months:_num('kMonth'),annualRate:_num('kRate')};
-  if(!(args.annualRate>=0)) args.annualRate=NaN;
-  return kreditType==='differential'?CalcCore.loanDifferential(args):CalcCore.loanAnnuity(args);
-}
-function doKredit(){
-  const res=document.getElementById('kRes');
-  document.getElementById('kType-ann')?.classList.toggle('on',kreditType==='annuity');
-  document.getElementById('kType-diff')?.classList.toggle('on',kreditType==='differential');
-  const n=_num('kMonth');
-  const r=_kreditCalc();
-  if(!r){
-    res.classList.remove('on');
-    _calcErr('kErr',
-      Number.isFinite(n)&&n>0&&!Number.isInteger(n)?'Muddat butun oylarda bo\'lishi kerak (masalan 12, 24, 36)':
-      n>600?'Muddat 600 oydan oshmasin':
-      _num('kRate')>300?'Foiz stavkasi juda katta':'');
-    return;
-  }
-  _calcErr('kErr','');
-  const isDiff=r.type==='differential';
-  _setText('kMonthlyLbl',isDiff?'Birinchi oy → oxirgi oy to\'lovi':(r.interest===0?'Oylik to\'lov (0% muddatli to\'lov)':'Oylik annuitet to\'lovi'));
-  _setText('kMonthly',isDiff
-    ?`${fmtFull(Math.round(r.first))} → ${fmtFull(Math.round(r.last))} so'm`
-    :fmtFull(Math.round(r.monthly))+' so\'m');
-  _setText('kTotal',fmtFull(Math.round(r.total))+' so\'m');
-  _setText('kInterest',fmtFull(Math.round(r.interest))+' so\'m');
-  _setText('kPct',(r.interest/_num('kAmt')*100).toFixed(1)+'%');
-  res.classList.add('on');
-  if(document.getElementById('kSchedule').style.display!=='none') renderSchedule();
-}
-
-// ── DEPOZIT KALKULYATORI ──
-// Kapitalizatsiya sozlamasi depozit va depozit-taqqoslash uchun umumiy — ikkala tab bir xil natija bersin
-let depCapitalize=localStorage.getItem('bn_dep_cap')!=='0';
-function setDepCapitalize(on){
-  haptic('select');
-  depCapitalize=!!on;
-  try{localStorage.setItem('bn_dep_cap',depCapitalize?'1':'0');}catch(_){}
-  doDepozit();
-  doStavkaDep();
-}
-function _syncCapToggles(){
-  document.querySelectorAll('[data-cap]').forEach(b=>b.classList.toggle('on',(b.dataset.cap==='1')===depCapitalize));
-}
-function doDepozit(){
-  _syncCapToggles();
-  const res=document.getElementById('dRes');
-  const n=_num('dMonth');
-  const r=CalcCore.deposit({principal:_num('dAmt'),months:n,annualRate:_num('dRate'),capitalize:depCapitalize});
-  if(!r){
-    res.classList.remove('on');
-    _calcErr('dErr',Number.isFinite(n)&&n>0&&!Number.isInteger(n)?'Muddat butun oylarda bo\'lishi kerak':'');
-    return;
-  }
-  _calcErr('dErr','');
-  _setText('dProfit','+'+fmtFull(Math.round(r.profit))+' so\'m');
-  _setText('dTotal',fmtFull(Math.round(r.total))+' so\'m');
-  // Haqiqiy yillik daromadlilik: (A/P)^(12/n) − 1 (oldin butun muddatdagi o'sish ko'rsatilardi)
-  _setText('dEff',(r.effectiveAnnual*100).toFixed(2)+'%');
-  _setText('dGrowth',((r.total/_num('dAmt')-1)*100).toFixed(2)+'%');
-  res.classList.add('on');
-}
-
-// ── MAOSH KALKULYATORI ──
-// Soliq: 12% JShDS; INPS 0,1% shu 12% ning ICHIDAN ajratiladi (ustiga qo'shilmaydi) → qo'lga 88%.
-// Stavkalar va eng kam ish haqi calc-core.js dagi TAX_CONFIG da (sanasi bilan).
-function doMaosh(){
-  const a=_num('mAmt');
-  const cur=document.getElementById('mCur').value;
-  const res=document.getElementById('mRes');
-  const cfg=CalcCore.TAX_CONFIG;
-  const uzs=a>0?toUZS(a,cur):null;
-  const s=uzs?CalcCore.salaryNet(uzs,cfg):null;
-  if(!s){res.classList.remove('on');document.getElementById('mWarn').style.display='none';return}
-
-  const r0=v=>fmtFull(Math.round(v));
-  const currRows=[];
-  const usd=rateUZS('USD'), eur=rateUZS('EUR');
-  if(cur!=='USD'&&usd) currRows.push(['🇺🇸 Dollar',fmtFull(s.net/usd,2)+' $']);
-  if(cur!=='EUR'&&eur) currRows.push(['🇪🇺 Euro',fmtFull(s.net/eur,2)+' €']);
-
-  _setText('mNetto',r0(s.net)+' so\'m');
-  _setText('mTax','−'+r0(s.incomeTax)+' so\'m');
-  _setText('mInps',r0(s.inpsPart)+' so\'m');
-  _setText('mBrutto',r0(s.gross)+' so\'m');
-  document.getElementById('mCurrRows').innerHTML=currRows.map(([k,v])=>`<div class="krow2"><span class="kk">${k}</span><span class="kv">${v}</span></div>`).join('');
-  _setText('mYearly',r0(s.yearly)+' so\'m');
-  _setText('mDaily',r0(s.perDay)+' so\'m');
-  _setText('mTaxNote',`Stavkalar ${cfg.asOf} holatiga: daromad solig'i ${cfg.ndfl*100}%, shundan INPS ${(cfg.inps*100).toFixed(1)}% (shaxsiy pensiya hisobvarag'iga). Ish beruvchi to'laydigan ijtimoiy soliq maoshdan ushlanmaydi.`);
-  const warnEl=document.getElementById('mWarn');
-  if(warnEl){
-    warnEl.style.display=s.belowMinWage?'flex':'none';
-    _setText('mWarnTxt',`Eng kam ish haqidan past (${fmtFull(cfg.minWage)} so'm, ${cfg.minWageAsOf.split('-').reverse().join('.')} dan)`);
-  }
-  res.classList.add('on');
-}
-
-// ══════════════════════════════════════════
-// ── TREND SIGNAL ──
-// ══════════════════════════════════════════
 function calcTrendSignal(cur){
   const hist=chartHistory.filter(h=>h[cur]!=null);
   if(hist.length<5) return null;
@@ -2548,11 +2254,21 @@ function _forceShowUI(){
 // Kripto va P2P faqat ularning paneli ochilganda yuklanadi (F14).
 // Bir vaqtda faqat bitta yangilash — tugmani ketma-ket bosish so'rovlarni ko'paytirmaydi (F20).
 let _loadAllReq=null,_lastRefresh=0;
-function loadAll({silent=false}={}){
+function _setRefreshBusy(on){
+  const home=document.getElementById('s0');
+  const btn=document.getElementById('refBtn');
+  home?.setAttribute('aria-busy',String(!!on));
+  if(btn){
+    btn.classList.toggle('is-loading',!!on);
+    btn.setAttribute('aria-busy',String(!!on));
+    btn.setAttribute('aria-label',on?'Kurslar yuklanmoqda':'Kurslarni yangilash');
+  }
+}function loadAll({silent=false}={}){
   if(_loadAllReq) return _loadAllReq;
   if(!silent) haptic('impact','medium');
   const btn=document.getElementById('refBtn');
   btn?.classList.add('spin');
+  _setRefreshBusy(true);
   if(!Object.keys(STATE.CBU).length){
     document.getElementById('v-load').style.display='flex';
     document.getElementById('v-body').style.display='none';
@@ -2568,6 +2284,7 @@ function loadAll({silent=false}={}){
     doCalc();
   })().finally(()=>{
     btn?.classList.remove('spin');
+    _setRefreshBusy(false);
     _lastRefresh=Date.now();
     _loadAllReq=null;
   });
@@ -2943,7 +2660,7 @@ function openAuthModal(){
   haptic('impact','medium');
   // Brauzerda tugma bosilishi bilan SDK yuklana boshlaydi — "Google bilan kirish" tezroq ochiladi
   if(!IN_TG&&!authUser) loadFirebase().catch(()=>{});
-  _renderAuthContent();
+  _renderAuthContent(true);
   document.getElementById('authOverlay').classList.add('open');
   document.getElementById('authModal').classList.add('open');
   pushBack(closeAuthModal,'authModal');
@@ -2955,9 +2672,14 @@ function closeAuthModal(){
   popBack('authModal');
 }
 
-function _renderAuthContent(){
+function _renderAuthContent(force){
   const el=document.getElementById('authContent');
   if(!el) return;
+  const view=authUser?'profile':IN_TG?'tg':'login';
+  // Kirish oynasi ochiq turganda Firebase holati o'zgarsa ham forma qayta chizilmaydi —
+  // foydalanuvchi yozayotgan pochta/parol o'chib ketmasin (oyna ochilganda force=true)
+  if(!force&&view==='login'&&el.dataset.view==='login') return;
+  el.dataset.view=view;
   if(authUser) el.innerHTML=_tplProfile();
   else if(IN_TG) el.innerHTML=_tplTgRetry();
   else el.innerHTML=_tplLogin();
@@ -2972,6 +2694,10 @@ function _tplTgRetry(){
   </div>
   <div class="auth-btns"><button class="auth-google" data-tg-relogin>↻ Qayta urinish</button></div>`;
 }
+
+// Apple orqali kirish: Firebase'da Apple provayderi sozlanmagan (pullik Apple Developer akkaunt kerak) —
+// tugma har doim xato berardi. Firebase Console'da Apple yoqilgach, true qiling.
+const APPLE_LOGIN_ENABLED=false;
 
 function _tplLogin(){
   const T={
@@ -2997,18 +2723,19 @@ function _tplLogin(){
       Google bilan kiring
     </button>
     <div class="auth-or">yoki</div>
-    <button class="auth-apple" onclick="signInApple()">
+    ${APPLE_LOGIN_ENABLED?`<button class="auth-apple" onclick="signInApple()">
       <svg width="15" height="18" viewBox="0 0 814 1000" xmlns="http://www.w3.org/2000/svg">
         <path fill="currentColor" d="M788.1 340.9c-5.8 4.5-108.2 62.2-108.2 190.5 0 148.4 130.3 200.9 134.2 202.2-.6 3.2-20.7 71.9-68.7 141.9-42.8 61.6-87.5 123.1-155.5 123.1s-85.5-39.5-164-39.5c-76.1 0-103.7 40.8-165.9 40.8s-105-57.8-155.5-127.4C46 790.7 0 663 0 541.8c0-207.5 135.4-317.1 269-317.1 70.6 0 129.5 46.4 173.1 46.4 42.8 0 109.6-49 192.1-49 20.7 0 102.3 9.4 159.2 71.9zm-234.8-181c31.1-36.9 53.1-88.1 53.1-139.3 0-7.1-.6-14.3-1.9-20.1-50.6 1.9-110.8 33.7-147.1 75.8-28.5 32.4-55.1 83.6-55.1 135.5 0 7.8 1.3 15.6 1.9 18.1 3.2.6 8.4 1.3 13.6 1.3 45.4 0 102.5-30.4 135.5-71.3z"/>
       </svg>
       Apple bilan kiring
-    </button>
+    </button>`:''}
+    ${window.BankNewsEmailAuth?BankNewsEmailAuth.formHTML():''}
   </div>
   <div class="auth-note">Telegram ichida ochsangiz, hisobingiz avtomatik ulanadi.<br>Kirish orqali siz <span style="color:var(--gold2)">Maxfiylik siyosati</span>mizga rozilik bildirasiz</div>`;
 }
 
 function _providerLabel(u){
-  return u.provider==='telegram'?'✈️ Telegram':u.provider==='apple.com'?'🍎 Apple':'🔵 Google';
+  return u.provider==='telegram'?'✈️ Telegram':u.provider==='apple.com'?'🍎 Apple':u.provider==='password'?'✉️ Pochta':'🔵 Google';
 }
 
 function _tplProfile(){
@@ -3026,6 +2753,7 @@ function _tplProfile(){
     <div class="auth-pname">${esc(u.name||'Foydalanuvchi')}</div>
     <div class="auth-pemail">${esc(sub)}</div>
     ${!u.verified&&STATE.AUTH_ERR?`<div class="bn-ai-note">Server bilan sinxronlash: ${esc(STATE.AUTH_ERR)}</div>`:''}
+    ${window.BankNewsEmailAuth?BankNewsEmailAuth.verifyNoticeHTML(u):''}
   </div>
   <div class="auth-stats">
     <div class="auth-stat">
@@ -3144,8 +2872,8 @@ function _tplGuestProfile(){
     <div class="pgst-sub">Valyuta ogohlantirish, sevimli valyutalar va portfel sinxronizatsiyasi uchun kirish talab etiladi.</div>
     <div class="pgst-btns">
       <button class="auth-btn google" onclick="openAuthModal()" style="width:100%;padding:13px;border-radius:14px;background:rgba(255,255,255,.06);border:1px solid var(--glass-border);color:var(--text);font-size:14px;font-weight:600;cursor:pointer;display:flex;align-items:center;justify-content:center;gap:9px;font-family:'Inter',sans-serif">
-        <svg width="17" height="17" viewBox="0 0 24 24"><path d="M22.56 12.25c0-.78-.07-1.53-.2-2.25H12v4.26h5.92c-.26 1.37-1.04 2.53-2.21 3.31v2.77h3.57c2.08-1.92 3.28-4.74 3.28-8.09z" fill="#4285F4"/><path d="M12 23c2.97 0 5.46-.98 7.28-2.66l-3.57-2.77c-.98.66-2.23 1.06-3.71 1.06-2.86 0-5.29-1.93-6.16-4.53H2.18v2.84C3.99 20.53 7.7 23 12 23z" fill="#34A853"/><path d="M5.84 14.09c-.22-.66-.35-1.36-.35-2.09s.13-1.43.35-2.09V7.07H2.18C1.43 8.55 1 10.22 1 12s.43 3.45 1.18 4.93l3.66-2.84z" fill="#FBBC05"/><path d="M12 5.38c1.62 0 3.06.56 4.21 1.64l3.15-3.15C17.45 2.09 14.97 1 12 1 7.7 1 3.99 3.47 2.18 7.07l3.66 2.84c.87-2.6 3.3-4.53 6.16-4.53z" fill="#EA4335"/></svg>
-        Google yoki Apple orqali kirish
+        <svg width="17" height="17" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><path d="M15 3h4a2 2 0 0 1 2 2v14a2 2 0 0 1-2 2h-4"/><polyline points="10 17 15 12 10 7"/><line x1="15" y1="12" x2="3" y2="12"/></svg>
+        Kirish yoki ro'yxatdan o'tish
       </button>
     </div>
   </div>`;
@@ -3166,6 +2894,7 @@ function _renderUserProfile(root){
       ${isAdmin()?'<div class="admin-badge">🛡 Admin</div>':''}
     </div>
     ${!u.verified&&STATE.AUTH_ERR?`<div class="bn-notice">⚠️ Server bilan sinxronlash hozircha ishlamayapti: ${esc(STATE.AUTH_ERR)}. Ogohlantirish va portfel sinxronizatsiyasi keyinroq ishlaydi.</div>`:''}
+    ${window.BankNewsEmailAuth?BankNewsEmailAuth.verifyNoticeHTML(u,'em-verify-page'):''}
 
     <div class="psec">
       <div class="psec-h">

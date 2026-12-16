@@ -2453,3 +2453,18 @@ body.has-modal{overflow:hidden}
   .sec.on{animation:none}
   .card:hover{transform:none}
 }
+
+/* ═══ FRONTEND UPGRADE · PHASE 2 · MOBILE FIT ═══
+   Quick links stay inside the viewport on narrow phones. */
+.qlinks{
+  width:100%;
+  min-width:0;
+  grid-template-columns:repeat(4,minmax(0,1fr));
+}
+.qlink{width:100%;min-width:0}
+@media (max-width:359px){
+  .qlinks{gap:6px}
+  .qlink{padding-inline:2px}
+  .qlink-ico{width:36px;height:36px;border-radius:11px}
+  .qlink-lbl{font-size:11px}
+}

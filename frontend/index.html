@@ -1,4 +1,4 @@
-﻿<!DOCTYPE html>
+<!DOCTYPE html>
 <html lang="uz" data-theme="light">
 <head>
 <meta charset="UTF-8">
@@ -35,7 +35,8 @@
 <link rel="stylesheet" href="https://fonts.googleapis.com/css2?family=Inter:wght@400;500;600;700;800&display=swap" media="print" onload="this.media='all'">
 <noscript><link rel="stylesheet" href="https://fonts.googleapis.com/css2?family=Inter:wght@400;500;600;700;800&display=swap"></noscript>
 <!-- ?v= — app.js bilan bir xil versiya: SW kesh kaliti o'zgarib, yangi CSS olinadi -->
-<link rel="stylesheet" href="style.css?v=9">
+<link rel="stylesheet" href="style.css?v=10">
+<link rel="stylesheet" href="modules/email-auth.css?v=1">
 </head>
 <body>
 
@@ -228,39 +229,39 @@
         <div class="calc-hero-badge" id="calcModeBadge">Valyuta</div>
       </div>
       <!-- Mode sub-tabs -->
-      <div class="ctabs" role="group" aria-label="Kalkulyator turi">
-        <button class="ctab on" data-mode="valyuta" aria-pressed="true" onclick="setCalcMode('valyuta')">
+      <div class="ctabs" role="tablist" aria-label="Kalkulyator turi">
+        <button class="ctab on" role="tab" id="calc-tab-valyuta" aria-controls="calc-valyuta" aria-selected="true" tabindex="0" data-mode="valyuta" onclick="setCalcMode('valyuta')">
           <svg width="14" height="14" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round"><path d="M8 3H5a2 2 0 0 0-2 2v3m18 0V5a2 2 0 0 0-2-2h-3M3 16v3a2 2 0 0 0 2 2h3m8 0h3a2 2 0 0 0 2-2v-3"/></svg> Valyuta
         </button>
-        <button class="ctab" data-mode="kredit" aria-pressed="false" onclick="setCalcMode('kredit')">
+        <button class="ctab" role="tab" id="calc-tab-kredit" aria-controls="calc-kredit" aria-selected="false" tabindex="-1" data-mode="kredit" onclick="setCalcMode('kredit')">
           <svg width="14" height="14" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round"><rect x="2" y="5" width="20" height="14" rx="2"/><line x1="2" y1="10" x2="22" y2="10"/></svg> Kredit
         </button>
-        <button class="ctab" data-mode="depozit" aria-pressed="false" onclick="setCalcMode('depozit')">
+        <button class="ctab" role="tab" id="calc-tab-depozit" aria-controls="calc-depozit" aria-selected="false" tabindex="-1" data-mode="depozit" onclick="setCalcMode('depozit')">
           <svg width="14" height="14" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round"><path d="M19 9c0 4-3 7-7 7s-7-3-7-7V5h14v4z"/><line x1="12" y1="16" x2="12" y2="21"/><line x1="8" y1="21" x2="16" y2="21"/></svg> Depozit
         </button>
-        <button class="ctab" data-mode="stavkadep" aria-pressed="false" onclick="setCalcMode('stavkadep')">
+        <button class="ctab" role="tab" id="calc-tab-stavkadep" aria-controls="calc-stavkadep" aria-selected="false" tabindex="-1" data-mode="stavkadep" onclick="setCalcMode('stavkadep')">
           <svg width="14" height="14" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round"><polyline points="23 6 13.5 15.5 8.5 10.5 1 18"/><polyline points="17 6 23 6 23 12"/></svg> Depozit ↗
         </button>
-        <button class="ctab" data-mode="stavkakred" aria-pressed="false" onclick="setCalcMode('stavkakred')">
+        <button class="ctab" role="tab" id="calc-tab-stavkakred" aria-controls="calc-stavkakred" aria-selected="false" tabindex="-1" data-mode="stavkakred" onclick="setCalcMode('stavkakred')">
           <svg width="14" height="14" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round"><rect x="2" y="5" width="20" height="14" rx="2"/><line x1="2" y1="10" x2="22" y2="10"/><line x1="6" y1="14" x2="10" y2="14"/></svg> Kredit ↘
         </button>
-        <button class="ctab" data-mode="maosh" aria-pressed="false" onclick="setCalcMode('maosh')">
+        <button class="ctab" role="tab" id="calc-tab-maosh" aria-controls="calc-maosh" aria-selected="false" tabindex="-1" data-mode="maosh" onclick="setCalcMode('maosh')">
           <svg width="14" height="14" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round"><rect x="2" y="7" width="20" height="14" rx="2"/><path d="M16 7V5a2 2 0 0 0-2-2h-4a2 2 0 0 0-2 2v2"/><line x1="12" y1="12" x2="12" y2="16"/><line x1="10" y1="14" x2="14" y2="14"/></svg> Maosh
         </button>
-        <button class="ctab" data-mode="bankcomp" aria-pressed="false" onclick="setCalcMode('bankcomp')">
+        <button class="ctab" role="tab" id="calc-tab-bankcomp" aria-controls="calc-bankcomp" aria-selected="false" tabindex="-1" data-mode="bankcomp" onclick="setCalcMode('bankcomp')">
           <svg width="14" height="14" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round"><rect x="3" y="9" width="18" height="12" rx="2"/><path d="M3 9l9-6 9 6"/></svg> Bank
         </button>
-        <button class="ctab" data-mode="maqsad" aria-pressed="false" onclick="setCalcMode('maqsad')">
+        <button class="ctab" role="tab" id="calc-tab-maqsad" aria-controls="calc-maqsad" aria-selected="false" tabindex="-1" data-mode="maqsad" onclick="setCalcMode('maqsad')">
           <svg width="14" height="14" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round"><circle cx="12" cy="12" r="10"/><circle cx="12" cy="12" r="6"/><circle cx="12" cy="12" r="2"/></svg> Maqsad
         </button>
-        <button class="ctab" data-mode="foyda" aria-pressed="false" onclick="setCalcMode('foyda')">
+        <button class="ctab" role="tab" id="calc-tab-foyda" aria-controls="calc-foyda" aria-selected="false" tabindex="-1" data-mode="foyda" onclick="setCalcMode('foyda')">
           <svg width="14" height="14" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round"><polyline points="23 6 13.5 15.5 8.5 10.5 1 18"/><polyline points="17 6 23 6 23 12"/></svg> Foyda/Zarar
         </button>
       </div>
     </div>
 
     <!-- ── Valyuta kalkulyatori ── -->
-    <div id="calc-valyuta">
+    <div id="calc-valyuta" role="tabpanel" aria-labelledby="calc-tab-valyuta" tabindex="0">
       <div class="vcalc-wrap">
 
         <!-- FROM bloki -->
@@ -307,7 +308,7 @@
             <button onclick="copyResult()" style="margin-left:auto;background:rgba(255,255,255,.06);border:1px solid rgba(255,255,255,.1);border-radius:10px;color:var(--text3);font-size:10px;padding:6px 10px;cursor:pointer;font-weight:700;font-family:'Inter',sans-serif;transition:all .14s;display:flex;align-items:center;gap:5px" title="Nusxalash" aria-label="Nusxalash"><svg width="12" height="12" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2.5" stroke-linecap="round" stroke-linejoin="round"><rect x="9" y="9" width="13" height="13" rx="2"/><path d="M5 15H4a2 2 0 0 1-2-2V4a2 2 0 0 1 2-2h9a2 2 0 0 1 2 2v1"/></svg> Nusxa</button>
           </div>
           <div class="vcalc-from-val" id="resfrom">—</div>
-          <div class="vcalc-result" id="resto">—</div>
+          <div class="vcalc-result" id="resto" aria-live="polite" aria-atomic="true">—</div>
           <div class="vcalc-rate" id="resrate"></div>
         </div>
 
@@ -337,7 +338,7 @@
     </div>
 
     <!-- ── Kredit kalkulyatori ── -->
-    <div id="calc-kredit" style="display:none">
+    <div id="calc-kredit" role="tabpanel" aria-labelledby="calc-tab-kredit" aria-hidden="true" tabindex="0" style="display:none">
       <div class="kf">
           <div class="flbl">Kredit Summasi (so'm)</div>
           <input class="kinput" type="number" id="kAmt" value="50000000" placeholder="50 000 000" oninput="doKredit()">
@@ -369,7 +370,7 @@
             <button class="kqb" id="kType-diff" onclick="setKreditType('differential')">Differensial (kamayuvchi)</button>
           </div>
           <div class="bn-calc-err" id="kErr" role="alert" style="display:none"></div>
-          <div class="kres" id="kRes">
+          <div class="kres" id="kRes" aria-live="polite" aria-atomic="true">
             <div class="krow2"><span class="kk"><svg width="13" height="13" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2.5" stroke-linecap="round" stroke-linejoin="round"><path d="M12 1v22M17 5H9.5a3.5 3.5 0 0 0 0 7h5a3.5 3.5 0 0 1 0 7H6"/></svg><span id="kMonthlyLbl">Oylik annuitet to'lovi</span></span><span class="kv" id="kMonthly">—</span></div>
             <div class="krow2"><span class="kk"><svg width="13" height="13" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2.5" stroke-linecap="round" stroke-linejoin="round"><path d="M12 1v22M17 5H9.5a3.5 3.5 0 0 0 0 7h5a3.5 3.5 0 0 1 0 7H6"/></svg>Jami to'lov majburiyati</span><span class="kv" id="kTotal">—</span></div>
             <div class="krow2"><span class="kk text-red"><svg width="13" height="13" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2.5" stroke-linecap="round" stroke-linejoin="round"><line x1="19" y1="5" x2="5" y2="19"/><circle cx="6.5" cy="6.5" r="2.5"/><circle cx="17.5" cy="17.5" r="2.5"/></svg>Jami foiz yuklamasi</span><span class="kv text-red" id="kInterest">—</span></div>
@@ -381,7 +382,7 @@
     </div>
 
     <!-- ── Depozit kalkulyatori ── -->
-    <div id="calc-depozit" style="display:none">
+    <div id="calc-depozit" role="tabpanel" aria-labelledby="calc-tab-depozit" aria-hidden="true" tabindex="0" style="display:none">
       <div class="kf">
           <div class="flbl">Boshlang'ich depozit summasi (so'm)</div>
           <input class="kinput" type="number" id="dAmt" value="10000000" placeholder="10 000 000" oninput="doDepozit()">
@@ -413,7 +414,7 @@
             <button class="kqb" data-cap="0" onclick="setDepCapitalize(false)">Qo'shilmaydi</button>
           </div>
           <div class="bn-calc-err" id="dErr" role="alert" style="display:none"></div>
-          <div class="kres" id="dRes">
+          <div class="kres" id="dRes" aria-live="polite" aria-atomic="true">
             <div class="krow2"><span class="kk text-green"><svg width="13" height="13" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2.5" stroke-linecap="round" stroke-linejoin="round"><polyline points="23 6 13.5 15.5 8.5 10.5 1 18"/><polyline points="17 6 23 6 23 12"/></svg>Hisoblangan foiz daromadi</span><span class="kv text-green" id="dProfit">—</span></div>
             <div class="krow2"><span class="kk"><svg width="13" height="13" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2.5" stroke-linecap="round" stroke-linejoin="round"><path d="M12 1v22M17 5H9.5a3.5 3.5 0 0 0 0 7h5a3.5 3.5 0 0 1 0 7H6"/></svg>Muddat oxiridagi jami summa</span><span class="kv" id="dTotal">—</span></div>
             <div class="krow2"><span class="kk"><svg width="13" height="13" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2.5" stroke-linecap="round" stroke-linejoin="round"><line x1="19" y1="5" x2="5" y2="19"/><circle cx="6.5" cy="6.5" r="2.5"/><circle cx="17.5" cy="17.5" r="2.5"/></svg>Samarali yillik foiz stavkasi</span><span class="kv" id="dEff">—</span></div>
@@ -423,7 +424,7 @@
     </div>
 
     <!-- ── Maosh kalkulyatori ── -->
-    <div id="calc-maosh" style="display:none">
+    <div id="calc-maosh" role="tabpanel" aria-labelledby="calc-tab-maosh" aria-hidden="true" tabindex="0" style="display:none">
       <div class="ccard">
         <div class="ch"><div class="ct" style="display:flex;align-items:center;gap:7px"><svg width="16" height="16" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round"><rect x="2" y="7" width="20" height="14" rx="2"/><path d="M16 7V5a2 2 0 0 0-2-2h-4a2 2 0 0 0-2 2v2"/><line x1="12" y1="12" x2="12" y2="16"/><line x1="10" y1="14" x2="14" y2="14"/></svg>Mehnat Haqi Kalkulyatori</div></div>
         <div class="kf">
@@ -460,7 +461,7 @@
     </div>
 
     <!-- ── Bank taqqoslash ── -->
-    <div id="calc-bankcomp" style="display:none">
+    <div id="calc-bankcomp" role="tabpanel" aria-labelledby="calc-tab-bankcomp" aria-hidden="true" tabindex="0" style="display:none">
       <div class="ccard">
         <div class="ch"><div class="ct" style="display:flex;align-items:center;gap:7px"><svg width="16" height="16" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round"><rect x="3" y="9" width="18" height="12" rx="2"/><path d="M3 9l9-6 9 6"/><line x1="9" y1="21" x2="9" y2="13"/><line x1="15" y1="21" x2="15" y2="13"/></svg>Tijorat Banklari Kurs Taqqoslamasi</div></div>
         <div class="kf">
@@ -484,13 +485,13 @@
             <button class="kqb" onclick="bcqa(10000)">10K</button>
             <button class="kqb" onclick="bcqa(50000)">50K</button>
           </div>
-          <div id="bcResult" class="mt-12"></div>
+          <div id="bcResult" class="mt-12" aria-live="polite" aria-atomic="true"></div>
         </div>
       </div>
     </div>
 
     <!-- ── Maqsad kalkulyatori ── -->
-    <div id="calc-maqsad" style="display:none">
+    <div id="calc-maqsad" role="tabpanel" aria-labelledby="calc-tab-maqsad" aria-hidden="true" tabindex="0" style="display:none">
       <div class="ccard">
         <div class="ch"><div class="ct" style="display:flex;align-items:center;gap:7px"><svg width="16" height="16" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round"><circle cx="12" cy="12" r="10"/><circle cx="12" cy="12" r="6"/><circle cx="12" cy="12" r="2"/></svg>Moliyaviy Maqsad Rejalashtiruvchi</div></div>
         <div class="kf">
@@ -513,7 +514,7 @@
             <button class="kqb" onclick="kqa('gMonth',2000000)">2M</button>
             <button class="kqb" onclick="kqa('gMonth',5000000)">5M</button>
           </div>
-          <div class="kres" id="gRes">
+          <div class="kres" id="gRes" aria-live="polite" aria-atomic="true">
             <div class="krow2"><span class="kk"><svg width="13" height="13" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2.5" stroke-linecap="round" stroke-linejoin="round"><circle cx="12" cy="12" r="10"/><polyline points="12 6 12 12 16 14"/></svg>Taxminiy erishish muddati</span><span class="kv" id="gMonths" style="color:var(--gold2)">—</span></div>
             <div class="krow2"><span class="kk"><svg width="13" height="13" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2.5" stroke-linecap="round" stroke-linejoin="round"><rect x="3" y="4" width="18" height="18" rx="2"/><line x1="16" y1="2" x2="16" y2="6"/><line x1="8" y1="2" x2="8" y2="6"/><line x1="3" y1="10" x2="21" y2="10"/></svg>Maqsadga erishish sanasi</span><span class="kv" id="gDate">—</span></div>
             <div class="krow2"><span class="kk"><svg width="13" height="13" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2.5" stroke-linecap="round" stroke-linejoin="round"><path d="M12 1v22M17 5H9.5a3.5 3.5 0 0 0 0 7h5a3.5 3.5 0 0 1 0 7H6"/></svg>Zarur oylik jamg'arma</span><span class="kv" id="gMonthCur">—</span></div>
@@ -524,7 +525,7 @@
     </div>
 
     <!-- ── Foyda/Zarar kalkulyatori ── -->
-    <div id="calc-foyda" style="display:none">
+    <div id="calc-foyda" role="tabpanel" aria-labelledby="calc-tab-foyda" aria-hidden="true" tabindex="0" style="display:none">
       <div class="ccard">
         <div class="ch"><div class="ct" style="display:flex;align-items:center;gap:7px"><svg width="16" height="16" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round"><polyline points="23 6 13.5 15.5 8.5 10.5 1 18"/><polyline points="17 6 23 6 23 12"/></svg>Investitsiya Foydasi / Zarari (P&amp;L)</div></div>
         <div class="kf">
@@ -546,7 +547,7 @@
             <input class="kinput flex-1" type="number" id="plNowRate" placeholder="12 150" oninput="doProfit()">
             <button class="kqb" onclick="plFillCurrent()" style="white-space:nowrap">↻ Hozirgi</button>
           </div>
-          <div class="kres" id="plRes">
+          <div class="kres" id="plRes" aria-live="polite" aria-atomic="true">
             <div class="krow2"><span class="kk"><svg width="13" height="13" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2.5" stroke-linecap="round" stroke-linejoin="round"><path d="M3 3h18v18H3z"/><path d="M3 9h18M9 21V9"/></svg>Boshlang'ich investitsiya</span><span class="kv" id="plStart">—</span></div>
             <div class="krow2"><span class="kk"><svg width="13" height="13" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2.5" stroke-linecap="round" stroke-linejoin="round"><path d="M12 1v22M17 5H9.5a3.5 3.5 0 0 0 0 7h5a3.5 3.5 0 0 1 0 7H6"/></svg>Joriy bozor qiymati</span><span class="kv" id="plNow">—</span></div>
             <div class="krow2" style="border-top:1px solid var(--border);padding-top:8px;margin-top:4px">
@@ -563,7 +564,7 @@
     <!-- ── Depozit solishtirish ── -->
     <!-- Oldin bu yerda #s2 erta yopilardi: stavka bo'limlari #s2 dan tashqarida qolib, boshqa tablarda ham
          ko'rinardi va keyingi </div> asosiy konteynerni yopib qo'yardi. #s2 endi stavkakred dan keyin yopiladi. -->
-    <div id="calc-stavkadep" style="display:none">
+    <div id="calc-stavkadep" role="tabpanel" aria-labelledby="calc-tab-stavkadep" aria-hidden="true" tabindex="0" style="display:none">
       <div class="stavka-hero">
         <div class="stavka-hero-icon">
           <svg width="22" height="22" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round"><polyline points="23 6 13.5 15.5 8.5 10.5 1 18"/><polyline points="17 6 23 6 23 12"/></svg>
@@ -597,12 +598,12 @@
           <button class="kqb" data-cap="0" onclick="setDepCapitalize(false)">Qo'shilmaydi</button>
         </div>
       </div>
-      <div id="sdResult"></div>
+      <div id="sdResult" aria-live="polite" aria-atomic="true"></div>
       <div class="stavka-note">* Stavkalar taxminiy (2026 holatiga). Aniq shartlarni bankdan so'rang.</div>
     </div>
 
     <!-- ── Kredit solishtirish ── -->
-    <div id="calc-stavkakred" style="display:none">
+    <div id="calc-stavkakred" role="tabpanel" aria-labelledby="calc-tab-stavkakred" aria-hidden="true" tabindex="0" style="display:none">
       <div class="stavka-hero">
         <div class="stavka-hero-icon" style="background:linear-gradient(135deg,rgba(255,71,87,.2),rgba(255,71,87,.08));color:var(--red)">
           <svg width="22" height="22" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round"><rect x="2" y="5" width="20" height="14" rx="2"/><line x1="2" y1="10" x2="22" y2="10"/><line x1="6" y1="14" x2="10" y2="14"/></svg>
@@ -630,7 +631,7 @@
           <button class="kqb" onclick="kqa('skMonth',60)">60 oy</button>
         </div>
       </div>
-      <div id="skResult"></div>
+      <div id="skResult" aria-live="polite" aria-atomic="true"></div>
       <div class="stavka-note">* Stavkalar taxminiy (2026 holatiga), annuitet bo'yicha. Aniq shartlarni bankdan so'rang.</div>
     </div>
 
@@ -1520,13 +1521,20 @@
   </div>
 </div>
 
-<script src="https://telegram.org/js/telegram-web-app.js"></script>
+<script defer src="https://telegram.org/js/telegram-web-app.js"></script>
 <!-- defer: hujjat to'liq o'qilgandan keyin bajariladi; Chart.js grafik kerak bo'lganda ulanadi. -->
-<script defer src="calc-core.js?v=9"></script>
+<script defer src="calc-core.js?v=10"></script>
 <script defer src="modules/api-client.js?v=1"></script>
 <script defer src="modules/market-data.js?v=1"></script>
-<script defer src="modules/auth-client.js?v=1"></script>
-<script defer src="app.js?v=9"></script>
+<script defer src="modules/auth-client.js?v=2"></script>
+<script defer src="modules/email-auth.js?v=1"></script>
+<script defer src="modules/calculator-data.js?v=1"></script>
+  <script defer src="modules/reference-data.js?v=1"></script>
+  <script defer src="modules/locale-data.js?v=1"></script>
+  <script defer src="modules/ui-config.js?v=1"></script>
+  <script defer src="modules/calculator-forms.js?v=1"></script>
+<script defer src="app.js?v=10"></script>
+<script defer src="modules/analytics.js?v=1"></script>
 <script type="module" src="modules/ui-shell.js?v=1"></script>
 
 <!-- CURRENCY PICKER SHEET -->

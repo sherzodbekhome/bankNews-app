@@ -1,17 +1,18 @@
 ﻿"""
 APScheduler — kanal postlari, kurs ogohlantirishlari va kunlik tozalash.
 
-Postlar (Toshkent vaqti): 09:35 va 12:10 — valyuta, 18:00 — kripto + metallar.
-Render free tier uxlab qolishi mumkin, shuning uchun:
-  • har bir jobda misfire_grace_time bor (uyg'ongandan keyin ham yuboriladi);
-  • /api/cron/tick ham run_due_posts() ni chaqiradi — o'tib ketgan slotni 90 daqiqa
-    ichida yetkazadi. Slot DB/Redis da atomik egallanadi, shuning uchun post ikki marta ketmaydi.
+Avto-post vaqtlari admin panel sozlamasidan (channel_post_times, Toshkent vaqti, standart
+09:00, 15:00, 21:00): oxirgi vaqt — kripto + metallar, qolganlari — valyuta kurslari.
+Vaqtlar panelda o'zgarishi mumkin, shuning uchun qotirilgan cron job emas, har daqiqada
+bitta tick ishlaydi va vaqti kelgan slotni yuboradi (+ admin rejalashtirgan postlar).
+Render free tier uxlab qolishi mumkin: /api/cron/tick ham run_due_posts() ni chaqiradi — o'tib
+ketgan slotni 90 daqiqa ichida yetkazadi. Slot DB/Redis da atomik egallanadi, post ikki marta ketmaydi.
 """
 import asyncio
 import logging
 from dataclasses import dataclass
 from datetime import date, datetime, timedelta
-from typing import List, Optional
+from typing import List, Optional, Tuple
 from zoneinfo import ZoneInfo
 
 from core.database import DBUnavailable, db
@@ -32,14 +33,8 @@ except ImportError:
 
 TASHKENT = ZoneInfo("Asia/Tashkent")
 
-# (job id, soat, daqiqa, post turi)
-POST_SLOTS = (
-    ("morning_rates", 9, 35, "currency"),
-    ("midday_rates", 12, 10, "currency"),
-    ("evening_crypto", 18, 0, "crypto"),
-)
 CATCH_UP_WINDOW = timedelta(minutes=90)
-POST_MISFIRE_GRACE = 45 * 60
+AUTO_TICK_SECONDS = 60
 ALERT_INTERVAL_MIN = 15
 FOOTER = "@BankNews_official"
 BOT_LINK = '<a href="https://t.me/BankNews_Official_bot">📲 To\'liq kurs va valyuta hisob-kitobi uchun botga kiring</a>'
@@ -62,6 +57,22 @@ def _ai_block(analysis: Optional[str]) -> str:
     return f"🤖 <b>AI Tahlili</b>\n{safe}" if safe else ""
 
 
+def post_plan(times) -> List[Tuple[str, int, int, str]]:
+    """["09:00","15:00","21:00"] → [(slot_id, soat, daqiqa, tur)]: oxirgisi — kripto, qolganlari — valyuta."""
+    parsed = set()
+    for item in times or ():
+        try:
+            hour, minute = (int(part) for part in str(item).split(":"))
+        except ValueError:
+            continue
+        if 0 <= hour < 24 and 0 <= minute < 60:
+            parsed.add((hour, minute))
+    ordered = sorted(parsed)
+    last = len(ordered) - 1
+    return [(f"auto_{h:02d}{m:02d}", h, m, "crypto" if last > 0 and i == last else "currency")
+            for i, (h, m) in enumerate(ordered)]
+
+
 class ChannelScheduler:
     def __init__(self):
         self._scheduler = AsyncIOScheduler(timezone=TASHKENT) if _APScheduler else None
@@ -73,24 +84,23 @@ class ChannelScheduler:
         self._bot = bot
         self._channels = list(channels)
 
-    # ── Ishga tushirish ───────────────────────────────────────────────────────
+    def channels(self) -> List[str]:
+        """Admin panel sozlamasi (channel_id) → env CHANNEL_ID/CHANNELS → init() dagi ro'yxat."""
+        from core.settings import channel_ids
 
-    def _add_post_jobs(self):
-        for job_id, hour, minute, kind in POST_SLOTS:
-            self._scheduler.add_job(
-                self._scheduled_post, CronTrigger(hour=hour, minute=minute, timezone=TASHKENT),
-                args=(job_id, kind), id=job_id, replace_existing=True,
-                misfire_grace_time=POST_MISFIRE_GRACE, coalesce=True, max_instances=1,
-            )
+        return channel_ids() or list(self._channels)
+
+    # ── Ishga tushirish ───────────────────────────────────────────────────────
 
     def start(self):
         if not self._scheduler:
             return
-        if self._bot and self._channels:
-            self._add_post_jobs()
-        elif self._bot:
-            logger.warning("CHANNELS bo'sh — kanal postlari o'chiq")
         if self._bot:
+            self._scheduler.add_job(
+                self._auto_tick, IntervalTrigger(seconds=AUTO_TICK_SECONDS),
+                id="channel_tick", replace_existing=True,
+                misfire_grace_time=AUTO_TICK_SECONDS, coalesce=True, max_instances=1,
+            )
             self._scheduler.add_job(
                 self._check_alerts, IntervalTrigger(minutes=ALERT_INTERVAL_MIN),
                 id="price_alerts", replace_existing=True,
@@ -142,7 +152,7 @@ class ChannelScheduler:
     # ── Postlar ───────────────────────────────────────────────────────────────
 
     async def _run_slot(self, job_id: str, kind: str, day: date, durable_only: bool) -> bool:
-        if not self._bot or not self._channels:
+        if not self._bot or not self.channels():
             return False
         slot = f"{job_id}_{day.isoformat()}"
         if not await self._claim(slot, durable_only):
@@ -159,25 +169,42 @@ class ChannelScheduler:
         await self._send_post(post)
         return True
 
-    async def _scheduled_post(self, job_id: str, kind: str):
-        await self._run_slot(job_id, kind, datetime.now(TASHKENT).date(), durable_only=False)
+    async def _auto_tick(self):
+        """Har daqiqa: vaqti kelgan avto-post slotlari va admin rejalashtirgan postlar."""
+        from backend.channel_posts import deliver_due_posts
+        from core.settings import settings
 
-    async def run_due_posts(self, now: Optional[datetime] = None) -> List[str]:
-        """Cron tick: vaqti kelgan, lekin hali yuborilmagan slotlarni yuboradi."""
+        try:
+            await settings.refresh()
+            await self.run_due_posts(durable_only=False)
+            await deliver_due_posts(self._bot, self.channels())
+        except Exception:
+            logger.exception("Kanal tick xatosi")
+
+    async def run_due_posts(self, now: Optional[datetime] = None, durable_only: bool = True) -> List[str]:
+        """
+        Vaqti kelgan, lekin hali yuborilmagan slotlarni yuboradi. durable_only=True (cron tick) —
+        faqat DB/Redis egallashiga tayanadi: xotira restartdan keyin unutiladi va post qayta ketardi.
+        """
+        from core.settings import settings
+
+        if not settings.get("channel_auto_enabled"):
+            return []
         now = now or datetime.now(TASHKENT)
         posted = []
-        for job_id, hour, minute, kind in POST_SLOTS:
+        for slot_id, hour, minute, kind in post_plan(settings.get("channel_post_times")):
             slot_time = now.replace(hour=hour, minute=minute, second=0, microsecond=0)
             if slot_time <= now < slot_time + CATCH_UP_WINDOW:
-                if await self._run_slot(job_id, kind, now.date(), durable_only=True):
-                    posted.append(job_id)
+                if await self._run_slot(slot_id, kind, now.date(), durable_only):
+                    posted.append(slot_id)
         return posted
 
     async def _send_post(self, post: Post) -> int:
         from aiogram.exceptions import TelegramBadRequest
 
         delivered = 0
-        for channel in self._channels:
+        channels = self.channels()
+        for channel in channels:
             try:
                 await self._bot.send_message(channel, post.render(True), parse_mode="HTML",
                                              disable_web_page_preview=True)
@@ -194,7 +221,7 @@ class ChannelScheduler:
             except Exception as e:
                 logger.error("Kanal post xatosi (%s): %s", channel, type(e).__name__)
             await asyncio.sleep(0.5)
-        logger.info("Kanal posti: %s/%s kanalga yuborildi", delivered, len(self._channels))
+        logger.info("Kanal posti: %s/%s kanalga yuborildi", delivered, len(channels))
         return delivered
 
     async def build_currency_post(self) -> Optional[Post]:

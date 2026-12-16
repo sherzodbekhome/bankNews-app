@@ -10,6 +10,9 @@ Ochiq endpointlar:
   GET /api/metals             — oltin/kumush
   GET /api/p2p?type=BUY|SELL  — Binance P2P USDT/UZS (2 daqiqa kesh)
   GET /api/ai/analyze         — AI tahlil (30 daqiqa kesh)
+  GET /api/public-config      — sayt sozlamalari (settings_handler)
+  GET /api/bank-products      — depozit/kredit mahsulotlari (bank_products)
+  POST /api/track             — platformalar statistikasi (analytics)
 Auth/user/admin/cron routelari o'z modullarida (register_routes).
 """
 import logging
@@ -19,7 +22,19 @@ from datetime import datetime, timezone
 
 from aiohttp import web
 
-from backend import admin_handler, auth_handler, cron_handler
+from backend import (
+    admin_analytics,
+    admin_handler,
+    admin_users,
+    analytics,
+    audit,
+    auth_handler,
+    bank_products,
+    channel_posts,
+    cron_handler,
+    data_health,
+    settings_handler,
+)
 from backend import http_utils as http
 from backend.ai_handler import handle_ai_analyze
 from backend.api_handlers import (
@@ -137,7 +152,7 @@ def create_app(bot=None) -> web.Application:
     )
     app[BOT_KEY] = bot
     _register_public_routes(app)
-    auth_handler.register_routes(app)
-    admin_handler.register_routes(app)
-    cron_handler.register_routes(app)
+    for module in (auth_handler, analytics, settings_handler, bank_products, admin_handler,
+                   admin_analytics, admin_users, audit, channel_posts, data_health, cron_handler):
+        module.register_routes(app)
     return app

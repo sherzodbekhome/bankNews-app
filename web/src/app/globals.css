@@ -1,0 +1,114 @@
+@import "tailwindcss";
+
+/* Qorong'i mavzu: <html class="dark"> (tizim sozlamasi yoki foydalanuvchi tanlovi, theme-script.tsx) */
+@custom-variant dark (&:where(.dark, .dark *));
+
+/*
+ * Dizayn tokenlari. Komponentlar faqat semantik nomlarni ishlatadi (bg-surface, text-muted, border-line ...),
+ * shuning uchun yorug'/qorong'i mavzu bitta joyda — shu yerda — almashadi.
+ * Kontrast: matn/fon juftliklari WCAG AA (≥ 4.5:1) ga tekshirilgan.
+ */
+:root {
+  --bg: #f5f7fa;
+  --surface: #ffffff;
+  --surface-2: #eef2f7;
+  --line: #dbe2ec;
+  --text: #0f1b2d;
+  --muted: #52627a;
+  --primary: #102a4c;        /* brend navy — asosiy tugmalar, havolalar */
+  --primary-fg: #ffffff;
+  --primary-soft: #e3ebf6;
+  --accent: #8a6410;         /* oltin (oq fonda 5:1 kontrast bilan o'qiladigan to'q oltin) */
+  --accent-soft: #fbf1d9;
+  --success: #12734a;
+  --success-soft: #e2f4ea;
+  --danger: #b4232c;
+  --danger-soft: #fbe5e6;
+  --warning: #8a5a00;
+  --warning-soft: #fdf0d5;
+  --ring: #2f6fd6;
+  --shadow: 0 1px 2px rgb(15 27 45 / 0.06), 0 4px 16px rgb(15 27 45 / 0.06);
+  color-scheme: light;
+}
+
+.dark {
+  --bg: #08121f;
+  --surface: #0f1c2e;
+  --surface-2: #15253b;
+  --line: #22344d;
+  --text: #e8eef7;
+  --muted: #9aabc2;
+  --primary: #d4a843;        /* qorong'ida asosiy rang — brend oltin */
+  --primary-fg: #0a1628;
+  --primary-soft: #2a2412;
+  --accent: #e3bd63;
+  --accent-soft: #2a2412;
+  --success: #4cc38a;
+  --success-soft: #0f2c20;
+  --danger: #f2828a;
+  --danger-soft: #3a1418;
+  --warning: #f0c35a;
+  --warning-soft: #33280d;
+  --ring: #7fb0ff;
+  --shadow: 0 1px 2px rgb(0 0 0 / 0.3), 0 6px 20px rgb(0 0 0 / 0.25);
+  color-scheme: dark;
+}
+
+@theme inline {
+  --color-bg: var(--bg);
+  --color-surface: var(--surface);
+  --color-surface-2: var(--surface-2);
+  --color-line: var(--line);
+  --color-text: var(--text);
+  --color-muted: var(--muted);
+  --color-primary: var(--primary);
+  --color-primary-fg: var(--primary-fg);
+  --color-primary-soft: var(--primary-soft);
+  --color-accent: var(--accent);
+  --color-accent-soft: var(--accent-soft);
+  --color-success: var(--success);
+  --color-success-soft: var(--success-soft);
+  --color-danger: var(--danger);
+  --color-danger-soft: var(--danger-soft);
+  --color-warning: var(--warning);
+  --color-warning-soft: var(--warning-soft);
+  --color-ring: var(--ring);
+  --color-navy: #102a4c;
+  --color-gold: #d4a843;
+  --font-sans: var(--font-inter), ui-sans-serif, system-ui, sans-serif;
+  --shadow-card: var(--shadow);
+}
+
+html {
+  -webkit-text-size-adjust: 100%;
+  scroll-padding-top: 5rem;
+}
+
+body {
+  background: var(--bg);
+  color: var(--text);
+  font-family: var(--font-sans);
+  font-feature-settings: "cv11", "ss01";
+  -webkit-font-smoothing: antialiased;
+}
+
+/* Kurslar ustunlarda tekis turishi uchun — barcha raqamlar bir xil kenglikda */
+.num {
+  font-variant-numeric: tabular-nums;
+}
+
+:focus-visible {
+  outline: 2px solid var(--ring);
+  outline-offset: 2px;
+}
+
+@media (prefers-reduced-motion: reduce) {
+  *,
+  *::before,
+  *::after {
+    animation-duration: 0.01ms !important;
+    animation-iteration-count: 1 !important;
+    transition-duration: 0.01ms !important;
+    scroll-behavior: auto !important;
+  }
+}

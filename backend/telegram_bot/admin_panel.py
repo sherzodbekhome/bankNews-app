@@ -14,6 +14,7 @@ from aiogram import F
 from aiogram.filters import Command
 
 from core.database import DBUnavailable, db
+from core.settings import channel_ids
 
 # ── Holatlar (FSM) ─────────────────────────────────────────────────
 class BankRateStates(StatesGroup):
@@ -183,7 +184,8 @@ def register_admin_handlers(dp, bot, ADMIN_ID: int, CHANNELS: list):
         text = "\n".join(lines)
 
         sent = 0
-        for channel_id in CHANNELS:
+        # Kanal admin panel sozlamasidan (channel_id); bo'sh bo'lsa env CHANNELS
+        for channel_id in (channel_ids() or CHANNELS):
             try:
                 await bot.send_message(
                     chat_id=channel_id,

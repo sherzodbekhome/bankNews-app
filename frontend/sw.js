@@ -4,10 +4,10 @@
 // oshiring. Shell "cache-first" xizmat qilinadi, shuning uchun versiya
 // o'zgarmasa foydalanuvchi eski fayllarni ko'raveradi. Versiya o'zgarganda
 // sahifa "Yangi versiya mavjud — yangilash" xabarini ko'rsatadi.
-const VERSION = 'bn-2026-12-15-upgrade2';
+const VERSION = 'bn-2026-12-15-upgrade12-analytics1';
 // index.html dagi ?v= bilan AYNAN bir xil bo'lsin (style.css, calc-core.js, app.js) —
 // shell aynan sahifa so'raydigan URL bilan oldindan keshlanadi
-const ASSET_V = '9';
+const ASSET_V = '10';
 const SHELL_CACHE = `${VERSION}-shell`;
 const DATA_CACHE = 'bn-data'; // banks_data.json — versiyaga bog'liq emas, eski ma'lumot offlaynda kerak
 const CDN_CACHE = 'bn-cdn';   // versiyali CDN kutubxonalar (Chart.js) — URL o'zgarmas
@@ -20,8 +20,16 @@ const SHELL = [
   `./calc-core.js?v=${ASSET_V}`,
   './modules/api-client.js?v=1',
   './modules/market-data.js?v=1',
-  './modules/auth-client.js?v=1',
+  './modules/auth-client.js?v=2',
+  './modules/email-auth.js?v=1',
+  './modules/email-auth.css?v=1',
+  './modules/calculator-data.js?v=1',
+  './modules/reference-data.js?v=1',
+  './modules/locale-data.js?v=1',
+  './modules/ui-config.js?v=1',
+  './modules/calculator-forms.js?v=1',
   `./app.js?v=${ASSET_V}`,
+  './modules/analytics.js?v=1',
   './modules/ui-shell.js?v=1',
   './manifest.json',
   './icons/icon.svg',

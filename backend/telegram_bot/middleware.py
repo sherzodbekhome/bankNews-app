@@ -12,6 +12,8 @@ from typing import Any, Callable, Dict, Optional, Tuple
 from aiogram import BaseMiddleware
 from aiogram.types import CallbackQuery, Message
 
+from backend import user_blocks
+from backend.analytics import track_bot_event
 from core.database import db
 from core.redis_manager import redis_mgr
 
@@ -34,25 +36,44 @@ def describe_event(event) -> Tuple[Optional[str], Optional[str]]:
     return None, None
 
 
+def analytics_path(event, command: Optional[str]) -> str:
+    """Statistikadagi "yo'l": buyruq (/banklar), tugma yoki oddiy xabar — matnning o'zi saqlanmaydi."""
+    if command:
+        return f"/{command}"
+    return "callback" if isinstance(event, CallbackQuery) else "message"
+
+
 class UserTrackingMiddleware(BaseMiddleware):
-    """Har bir xabar/tugmada foydalanuvchini DB ga saqlash va harakatni log qilish."""
+    """
+    Har bir xabar/tugmada: foydalanuvchini DB ga saqlash, harakatni log qilish, tg_bot statistikasi.
+    Bloklangan foydalanuvchi (admin panel) — handlerga yetmaydi, bot unga javob bermaydi.
+    """
 
     async def __call__(self, handler: Callable, event: Any, data: Dict[str, Any]) -> Any:
         user = getattr(event, "from_user", None)
-        if user and not user.is_bot:
-            try:
-                await db.add_or_update_user(
-                    user_id=user.id,
-                    username=user.username,
-                    first_name=user.first_name,
-                    language_code=user.language_code or "uz",
-                )
-                command, action = describe_event(event)
-                if action:
-                    await db.log_user_action(user_id=user.id, command=command, action=action)
-            except Exception as e:
-                logger.error("UserTracking xatosi: %s", type(e).__name__)
+        if not user or user.is_bot:
+            return await handler(event, data)
+        await self._track(event, user)
+        if await user_blocks.is_blocked(f"tg:{user.id}", user.id):
+            logger.info("Bloklangan foydalanuvchi xabari e'tiborsiz qoldirildi: %s", user.id)
+            return None
         return await handler(event, data)
+
+    @staticmethod
+    async def _track(event, user) -> None:
+        try:
+            await db.add_or_update_user(
+                user_id=user.id,
+                username=user.username,
+                first_name=user.first_name,
+                language_code=user.language_code or "uz",
+            )
+            command, action = describe_event(event)
+            if action:
+                await db.log_user_action(user_id=user.id, command=command, action=action)
+            await track_bot_event(user.id, user.language_code, analytics_path(event, command))
+        except Exception as e:
+            logger.error("UserTracking xatosi: %s", type(e).__name__)
 
 
 class ErrorLoggingMiddleware(BaseMiddleware):

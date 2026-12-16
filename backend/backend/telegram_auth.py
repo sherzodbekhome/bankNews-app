@@ -95,6 +95,60 @@ def verify_init_data(
     return _parse_user(fields)
 
 
+# ── Telegram Login Widget (sayt) ──────────────────────────────────────────────
+# https://core.telegram.org/widgets/login#checking-authorization
+#   secret_key = SHA256(BOT_TOKEN)   (Mini App dagidan farqli: HMAC("WebAppData") emas)
+#   hash       = hex(HMAC_SHA256(key=secret_key, msg=data_check_string))
+
+WIDGET_MAX_FIELDS = 16
+
+
+def compute_widget_hash(fields: dict, bot_token: str) -> str:
+    secret_key = hashlib.sha256(bot_token.encode()).digest()
+    return hmac.new(secret_key, _data_check_string(fields).encode(), hashlib.sha256).hexdigest()
+
+
+def _widget_fields(data: dict) -> dict:
+    """JSON → {key: str}. null tashlanadi (JS dagi yo'q maydon); obyekt/bool — soxta so'rov."""
+    if not isinstance(data, dict) or not data or len(data) > WIDGET_MAX_FIELDS:
+        raise InitDataError("malformed")
+    fields = {}
+    for key, value in data.items():
+        if value is None:
+            continue
+        if isinstance(value, bool) or not isinstance(value, (str, int)) or len(str(value)) > 1024:
+            raise InitDataError("bad_field")
+        fields[str(key)] = str(value)
+    return fields
+
+
+def verify_login_widget(
+    data: dict,
+    bot_token: str,
+    max_age: int = INIT_DATA_MAX_AGE,
+    now: Optional[float] = None,
+) -> dict:
+    """To'g'ri bo'lsa initData dagi kabi user dict ({id, first_name, ...}), aks holda InitDataError."""
+    if not bot_token:
+        raise InitDataError("empty")
+    fields = _widget_fields(data)
+    received = fields.get("hash", "")
+    if not received:
+        raise InitDataError("no_hash")
+    expected = compute_widget_hash(fields, bot_token)
+    if not hmac.compare_digest(expected.encode(), received.lower().encode()):
+        raise InitDataError("bad_hash")
+    _check_auth_date(fields, max_age, time.time() if now is None else now)
+    try:
+        user = {"id": int(fields["id"])}
+    except (KeyError, ValueError) as exc:
+        raise InitDataError("no_user") from exc
+    for key in ("first_name", "last_name", "username", "photo_url"):
+        if fields.get(key):
+            user[key] = fields[key]
+    return user
+
+
 def display_name(user: dict) -> str:
     parts = [user.get("first_name") or "", user.get("last_name") or ""]
     return " ".join(p for p in parts if p).strip() or user.get("username") or "Telegram"

@@ -18,3 +18,6 @@ sentry-sdk==2.75.0
 
 # Firebase Auth (FIREBASE_SERVICE_ACCOUNT bo'lsa ishlaydi)
 firebase-admin==7.8.0
+
+# Admin paneldagi sirlarni DB da shifrlash (Fernet, SETTINGS_KEY)
+cryptography==51.0.1
