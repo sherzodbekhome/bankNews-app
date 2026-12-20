@@ -9,6 +9,12 @@
         "spread": 110
       },
       {
+        "name": "MKBank",
+        "buy": 12110,
+        "sell": 12225,
+        "spread": 115
+      },
+      {
         "name": "Aloqabank",
         "buy": 12110,
         "sell": 12210,
@@ -21,22 +27,10 @@
         "spread": 90
       },
       {
-        "name": "MKBank",
-        "buy": 12110,
-        "sell": 12225,
-        "spread": 115
-      },
-      {
         "name": "Octobank",
         "buy": 12105,
         "sell": 12200,
         "spread": 95
-      },
-      {
-        "name": "Universal bank",
-        "buy": 12100,
-        "sell": 12225,
-        "spread": 125
       },
       {
         "name": "Tenge Bank",
@@ -51,13 +45,19 @@
         "spread": 125
       },
       {
-        "name": "BRB",
+        "name": "Universal bank",
+        "buy": 12100,
+        "sell": 12225,
+        "spread": 125
+      },
+      {
+        "name": "O‘zbekiston Milliy banki",
         "buy": 12080,
         "sell": 12170,
         "spread": 90
       },
       {
-        "name": "O‘zbekiston Milliy banki",
+        "name": "BRB",
         "buy": 12080,
         "sell": 12170,
         "spread": 90
@@ -69,28 +69,16 @@
         "spread": 100
       },
       {
-        "name": "Agrobank",
-        "buy": 12070,
-        "sell": 12160,
-        "spread": 90
-      },
-      {
         "name": "Ipak Yuli Bank",
         "buy": 12070,
         "sell": 12210,
         "spread": 140
       },
       {
-        "name": "Turon bank",
-        "buy": 12060,
-        "sell": 12140,
-        "spread": 80
-      },
-      {
-        "name": "Asakabank",
-        "buy": 12060,
-        "sell": 12140,
-        "spread": 80
+        "name": "Agrobank",
+        "buy": 12070,
+        "sell": 12160,
+        "spread": 90
       },
       {
         "name": "Infinbank",
@@ -105,10 +93,10 @@
         "spread": 110
       },
       {
-        "name": "O‘zsanoatqurilishbank",
+        "name": "APEXBANK",
         "buy": 12060,
-        "sell": 12170,
-        "spread": 110
+        "sell": 12165,
+        "spread": 105
       },
       {
         "name": "Orient Finans Bank",
@@ -117,10 +105,28 @@
         "spread": 130
       },
       {
-        "name": "APEXBANK",
+        "name": "Turon bank",
         "buy": 12060,
-        "sell": 12165,
-        "spread": 105
+        "sell": 12140,
+        "spread": 80
+      },
+      {
+        "name": "O‘zsanoatqurilishbank",
+        "buy": 12060,
+        "sell": 12170,
+        "spread": 110
+      },
+      {
+        "name": "Anorbank",
+        "buy": 12060,
+        "sell": 12130,
+        "spread": 70
+      },
+      {
+        "name": "Asakabank",
+        "buy": 12060,
+        "sell": 12140,
+        "spread": 80
       },
       {
         "name": "Kapitalbank",
@@ -133,12 +139,6 @@
         "buy": 12060,
         "sell": 12175,
         "spread": 115
-      },
-      {
-        "name": "Anorbank",
-        "buy": 12060,
-        "sell": 12130,
-        "spread": 70
       },
       {
         "name": "Xalq Banki",
@@ -209,12 +209,6 @@
         "spread": 61
       },
       {
-        "name": "Turon bank",
-        "buy": 80,
-        "sell": 146,
-        "spread": 66
-      },
-      {
         "name": "Tenge Bank",
         "buy": 80,
         "sell": 146,
@@ -227,16 +221,22 @@
         "spread": 67
       },
       {
-        "name": "Garant bank",
-        "buy": 50,
-        "sell": 180,
-        "spread": 130
+        "name": "Turon bank",
+        "buy": 80,
+        "sell": 146,
+        "spread": 66
       },
       {
         "name": "BRB",
         "buy": 50,
         "sell": 147,
         "spread": 97
+      },
+      {
+        "name": "Garant bank",
+        "buy": 50,
+        "sell": 180,
+        "spread": 130
       },
       {
         "name": "Xalq Banki",
@@ -251,15 +251,15 @@
         "spread": 0
       },
       {
-        "name": "O‘zsanoatqurilishbank",
-        "buy": 0,
-        "sell": 146,
-        "spread": 0
-      },
-      {
         "name": "Anorbank",
         "buy": 0,
         "sell": 149,
+        "spread": 0
+      },
+      {
+        "name": "O‘zsanoatqurilishbank",
+        "buy": 0,
+        "sell": 146,
         "spread": 0
       }
     ],
@@ -301,16 +301,16 @@
         "spread": 1100
       },
       {
-        "name": "Hayot Bank",
-        "buy": 12800,
-        "sell": 13300,
-        "spread": 500
-      },
-      {
         "name": "Poytaxt bank",
         "buy": 12800,
         "sell": 13150,
         "spread": 350
+      },
+      {
+        "name": "Hayot Bank",
+        "buy": 12800,
+        "sell": 13300,
+        "spread": 500
       },
       {
         "name": "Anorbank",
@@ -355,18 +355,6 @@
         "spread": 700
       },
       {
-        "name": "Turon bank",
-        "buy": 12500,
-        "sell": 14500,
-        "spread": 2000
-      },
-      {
-        "name": "Garant bank",
-        "buy": 12500,
-        "sell": 15000,
-        "spread": 2500
-      },
-      {
         "name": "Infinbank",
         "buy": 12500,
         "sell": 13500,
@@ -377,6 +365,18 @@
         "buy": 12500,
         "sell": 13300,
         "spread": 800
+      },
+      {
+        "name": "Turon bank",
+        "buy": 12500,
+        "sell": 14500,
+        "spread": 2000
+      },
+      {
+        "name": "Garant bank",
+        "buy": 12500,
+        "sell": 15000,
+        "spread": 2500
       },
       {
         "name": "Universal bank",
@@ -391,16 +391,16 @@
         "spread": 600
       },
       {
-        "name": "ABB Davr",
-        "buy": 12450,
-        "sell": 13250,
-        "spread": 800
-      },
-      {
         "name": "Ipak Yuli Bank",
         "buy": 12450,
         "sell": 13120,
         "spread": 670
+      },
+      {
+        "name": "ABB Davr",
+        "buy": 12450,
+        "sell": 13250,
+        "spread": 800
       },
       {
         "name": "Orient Finans Bank",
@@ -428,7 +428,7 @@
     "RUB": 145.74
   },
   "source": "bank.uz",
-  "updated": "2026-12-20T09:48:49Z",
+  "updated": "2026-12-20T15:28:39Z",
   "history": [
     {
       "date": "2026-11-20",
